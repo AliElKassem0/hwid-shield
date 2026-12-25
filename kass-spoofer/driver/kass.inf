@@ -1,0 +1,37 @@
+;
+; Kass Spoofer — kernel driver installation INF
+; Uses an innocuous service name to blend with legitimate system drivers.
+;
+
+[Version]
+Signature   = "$WINDOWS NT$"
+Class       = System
+ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider    = %ProviderName%
+DriverVer   = 12/25/2026,1.0.0.0
+CatalogFile = kass.cat
+
+[DestinationDirs]
+DefaultDestDir = 12   ; %windir%\system32\drivers
+
+[DefaultInstall.NTamd64]
+CopyFiles = DriverCopyFiles
+
+[DefaultInstall.NTamd64.Services]
+AddService = KassMonitor,0x00000002,KassService
+
+[DriverCopyFiles]
+kass.sys
+
+[KassService]
+DisplayName    = %ServiceDisplay%
+Description    = %ServiceDesc%
+ServiceBinary  = %12%\kass.sys
+ServiceType    = 1               ; SERVICE_KERNEL_DRIVER
+StartType      = 3               ; SERVICE_DEMAND_START
+ErrorControl   = 1               ; SERVICE_ERROR_NORMAL
+
+[Strings]
+ProviderName   = "System"
+ServiceDisplay = "System Hardware Monitor"
+ServiceDesc    = "Provides hardware monitoring and system integrity services"
