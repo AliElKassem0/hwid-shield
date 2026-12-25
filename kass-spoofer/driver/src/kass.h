@@ -122,6 +122,7 @@ void     KassRandomMachineGuid(PCHAR Buf, ULONG Size);
 NTSTATUS KassDispatchCreateClose(PDEVICE_OBJECT Dev, PIRP Irp);
 NTSTATUS KassDispatchIoctl(PDEVICE_OBJECT Dev, PIRP Irp);
 NTSTATUS KassDispatchPnp(PDEVICE_OBJECT Dev, PIRP Irp);
+NTSTATUS KassDispatchWmi(PDEVICE_OBJECT Dev, PIRP Irp);
 NTSTATUS KassDispatchPassthrough(PDEVICE_OBJECT Dev, PIRP Irp);
 
 /* ------------------------------------------------------------------ */
@@ -167,6 +168,19 @@ void     KassTimingJitter(ULONG Subsystem);
 NTSTATUS KassNdisInit(void);
 void     KassNdisShutdown(void);
 NTSTATUS KassNdisIoctl(PDEVICE_OBJECT Dev, PIRP Irp);
+
+/* wmi_hook.c */
+NTSTATUS KassWmiDispatch(PDEVICE_OBJECT Dev, PIRP Irp);
+
+/* antidetect.c */
+NTSTATUS KassAntiDetectInit(PDRIVER_OBJECT DriverObject);
+void     KassAntiDetectShutdown(PDRIVER_OBJECT DriverObject);
+ULONG    KassGetObfuscatedTag(void);
+
+/* efi_spoof.c */
+NTSTATUS KassEfiInit(void);
+void     KassEfiShutdown(void);
+NTSTATUS KassEfiHandleFirmwareQuery(PIRP Irp, PIO_STACK_LOCATION Stk);
 
 /* dse.c */
 BOOLEAN  KassDseIsDisabled(void);

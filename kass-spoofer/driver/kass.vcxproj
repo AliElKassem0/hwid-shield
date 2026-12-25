@@ -121,6 +121,9 @@
     <ClCompile Include="src\timing.c" />
     <ClCompile Include="src\dse.c" />
     <ClCompile Include="src\ndis_mac.c" />
+    <ClCompile Include="src\wmi_hook.c" />
+    <ClCompile Include="src\antidetect.c" />
+    <ClCompile Include="src\efi_spoof.c" />
   </ItemGroup>
 
   <ItemGroup>

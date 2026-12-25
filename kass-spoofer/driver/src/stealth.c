@@ -42,8 +42,8 @@ typedef struct _UNLOADED_DRIVER {
 
 static PVOID  g_OrigDriverName = NULL;
 static USHORT g_OrigDriverNameLen = 0;
-static PVOID  g_DriverBase = NULL;
-static ULONG  g_DriverSize = 0;
+PVOID  g_DriverBase = NULL;
+ULONG  g_DriverSize = 0;
 
 /* ------------------------------------------------------------------ */
 /*  Obfuscate driver name strings                                      */

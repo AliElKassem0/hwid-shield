@@ -1,5 +1,9 @@
 #include "kass.h"
 
+/* EFI firmware table proxy IOCTL (defined in efi_spoof.c) */
+#define IOCTL_KASS_QUERY_FIRMWARE \
+    CTL_CODE(KASS_DEVICE_TYPE, 0x810, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 /* ================================================================== */
 /*  Helpers                                                            */
 /* ================================================================== */
@@ -74,6 +78,12 @@ static NTSTATUS HandleInitialize(PIRP Irp, PIO_STACK_LOCATION Stk)
         if (NT_SUCCESS(st)) g_Kass.ActiveFlags |= KASS_FLAG_GPU;
     }
 
+    /* EFI firmware table interception */
+    KassEfiInit();
+
+    /* Anti-detection: hide driver from enumeration */
+    KassAntiDetectInit(drv);
+
     g_Kass.Initialized = TRUE;
     ExReleaseFastMutex(&g_Kass.ConfigLock);
     return STATUS_SUCCESS;
@@ -123,6 +133,10 @@ static NTSTATUS HandleShutdown(void)
 {
     ExAcquireFastMutex(&g_Kass.ConfigLock);
 
+    /* Restore anti-detection first (re-link driver in module list) */
+    KassAntiDetectShutdown(g_Kass.ControlDevice->DriverObject);
+    KassEfiShutdown();
+
     if (g_Kass.ActiveFlags & KASS_FLAG_GPU)       { KassGpuShutdown();      g_Kass.ActiveFlags &= ~KASS_FLAG_GPU;      }
     if (g_Kass.ActiveFlags & KASS_FLAG_REGISTRY)   { KassRegistryShutdown(); g_Kass.ActiveFlags &= ~KASS_FLAG_REGISTRY; }
     if (g_Kass.ActiveFlags & KASS_FLAG_NETWORK)    { KassNdisShutdown(); KassNetworkShutdown();  g_Kass.ActiveFlags &= ~KASS_FLAG_NETWORK;  }
@@ -170,6 +184,7 @@ NTSTATUS KassDispatchIoctl(PDEVICE_OBJECT Dev, PIRP Irp)
         case IOCTL_KASS_GET_STATUS:  st = HandleGetStatus(Irp, stk);  break;
         case IOCTL_KASS_REGENERATE:  st = HandleRegenerate();          break;
         case IOCTL_KASS_SHUTDOWN:    st = HandleShutdown();            break;
+        case IOCTL_KASS_QUERY_FIRMWARE: st = KassEfiHandleFirmwareQuery(Irp, stk); break;
         default:                     st = STATUS_INVALID_DEVICE_REQUEST; break;
         }
 
@@ -215,6 +230,22 @@ NTSTATUS KassDispatchPnp(PDEVICE_OBJECT Dev, PIRP Irp)
 
     IoSkipCurrentIrpStackLocation(Irp);
     return IoCallDriver(ext->LowerDevice, Irp);
+}
+
+/* ================================================================== */
+/*  IRP_MJ_SYSTEM_CONTROL — WMI queries                               */
+/* ================================================================== */
+
+NTSTATUS KassDispatchWmi(PDEVICE_OBJECT Dev, PIRP Irp)
+{
+    if (Dev == g_Kass.ControlDevice) {
+        Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    /* Route to WMI hook for patching hardware data blocks */
+    return KassWmiDispatch(Dev, Irp);
 }
 
 /* ================================================================== */

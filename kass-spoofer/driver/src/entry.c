@@ -46,6 +46,7 @@ NTSTATUS DriverEntry(
     DriverObject->MajorFunction[IRP_MJ_CLOSE]          = KassDispatchCreateClose;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = KassDispatchIoctl;
     DriverObject->MajorFunction[IRP_MJ_PNP]            = KassDispatchPnp;
+    DriverObject->MajorFunction[IRP_MJ_SYSTEM_CONTROL] = KassDispatchWmi;
 
     DriverObject->DriverUnload = KassDriverUnload;
 
@@ -57,14 +58,17 @@ NTSTATUS DriverEntry(
 
 VOID KassDriverUnload(_In_ PDRIVER_OBJECT DriverObject)
 {
-    UNREFERENCED_PARAMETER(DriverObject);
+    /* Restore anti-detection first */
+    KassAntiDetectShutdown(DriverObject);
+    KassEfiShutdown();
 
     if (g_Kass.ActiveFlags & KASS_FLAG_GPU)       KassGpuShutdown();
     if (g_Kass.ActiveFlags & KASS_FLAG_REGISTRY)  KassRegistryShutdown();
-    if (g_Kass.ActiveFlags & KASS_FLAG_NETWORK)   KassNetworkShutdown();
-    if (g_Kass.ActiveFlags & KASS_FLAG_SMBIOS)    KassSmbiosShutdown();
+    if (g_Kass.ActiveFlags & KASS_FLAG_NETWORK)   { KassNdisShutdown(); KassNetworkShutdown(); }
+    if (g_Kass.ActiveFlags & KASS_FLAG_SMBIOS)    { KassFirmwareShutdown(); KassSmbiosShutdown(); }
     if (g_Kass.ActiveFlags & KASS_FLAG_STORAGE)   KassStorageShutdown();
 
+    KassTimingShutdown();
     KassStealthShutdown();
     KassRandomShutdown();
 
