@@ -123,25 +123,16 @@ NTSTATUS KassGpuInit(void)
             &uDevName, FILE_READ_ATTRIBUTES, &fileObj, &devObj);
         if (!NT_SUCCESS(st)) continue;
 
-        /* Get the physical device object (bottom of stack) */
-        PDEVICE_OBJECT pdo = IoGetDeviceAttachmentBaseRef(devObj);
-        if (!pdo) {
-            ObDereferenceObject(fileObj);
-            continue;
-        }
-
-        /* Create filter device */
+        /* Create filter device matching the target device */
         PDEVICE_OBJECT filterDev;
         st = IoCreateDevice(
             g_Kass.ControlDevice->DriverObject,
             sizeof(KASS_FILTER_EXTENSION),
             NULL,
-            pdo->DeviceType,
-            pdo->Characteristics & ~FILE_DEVICE_SECURE_OPEN,
+            devObj->DeviceType,
+            devObj->Characteristics & ~FILE_DEVICE_SECURE_OPEN,
             FALSE,
             &filterDev);
-
-        ObDereferenceObject(pdo);
 
         if (!NT_SUCCESS(st)) {
             ObDereferenceObject(fileObj);
