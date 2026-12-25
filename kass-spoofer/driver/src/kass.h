@@ -163,6 +163,11 @@ NTSTATUS KassTimingInit(void);
 void     KassTimingShutdown(void);
 void     KassTimingJitter(ULONG Subsystem);
 
+/* ndis_mac.c */
+NTSTATUS KassNdisInit(void);
+void     KassNdisShutdown(void);
+NTSTATUS KassNdisIoctl(PDEVICE_OBJECT Dev, PIRP Irp);
+
 /* dse.c */
 BOOLEAN  KassDseIsDisabled(void);
 BOOLEAN  KassDseCheckIntegrity(PDRIVER_OBJECT DriverObject);

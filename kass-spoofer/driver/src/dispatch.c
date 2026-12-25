@@ -63,6 +63,7 @@ static NTSTATUS HandleInitialize(PIRP Irp, PIO_STACK_LOCATION Stk)
     if (cfg->Flags & KASS_FLAG_NETWORK) {
         st = KassNetworkInit();
         if (NT_SUCCESS(st)) g_Kass.ActiveFlags |= KASS_FLAG_NETWORK;
+        KassNdisInit();
     }
     if (cfg->Flags & KASS_FLAG_REGISTRY) {
         st = KassRegistryInit(drv);
@@ -124,7 +125,7 @@ static NTSTATUS HandleShutdown(void)
 
     if (g_Kass.ActiveFlags & KASS_FLAG_GPU)       { KassGpuShutdown();      g_Kass.ActiveFlags &= ~KASS_FLAG_GPU;      }
     if (g_Kass.ActiveFlags & KASS_FLAG_REGISTRY)   { KassRegistryShutdown(); g_Kass.ActiveFlags &= ~KASS_FLAG_REGISTRY; }
-    if (g_Kass.ActiveFlags & KASS_FLAG_NETWORK)    { KassNetworkShutdown();  g_Kass.ActiveFlags &= ~KASS_FLAG_NETWORK;  }
+    if (g_Kass.ActiveFlags & KASS_FLAG_NETWORK)    { KassNdisShutdown(); KassNetworkShutdown();  g_Kass.ActiveFlags &= ~KASS_FLAG_NETWORK;  }
     if (g_Kass.ActiveFlags & KASS_FLAG_SMBIOS)     { KassFirmwareShutdown(); KassSmbiosShutdown(); g_Kass.ActiveFlags &= ~KASS_FLAG_SMBIOS; }
     if (g_Kass.ActiveFlags & KASS_FLAG_STORAGE)    { KassStorageShutdown();  g_Kass.ActiveFlags &= ~KASS_FLAG_STORAGE;  }
     KassTimingShutdown();
@@ -183,6 +184,9 @@ NTSTATUS KassDispatchIoctl(PDEVICE_OBJECT Dev, PIRP Irp)
 
     if (ext->Type == KASS_FILTER_STORAGE)
         return KassStorageIoctl(Dev, Irp);
+
+    if (ext->Type == 3 /* KASS_FILTER_NIC */)
+        return KassNdisIoctl(Dev, Irp);
 
     /* Unrecognised filter — forward */
     IoSkipCurrentIrpStackLocation(Irp);

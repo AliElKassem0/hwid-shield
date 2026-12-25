@@ -1,5 +1,6 @@
 #include "service.h"
 #include "comms.h"
+#include "dse_bypass.h"
 
 #include <cstdio>
 #include <cstring>
@@ -19,7 +20,9 @@ static void PrintUsage()
         "  status           Show current spoofing status\n"
         "  regen            Regenerate all spoofed identifiers\n"
         "  stop             Shut down spoofing (restore originals)\n"
-        "  reset-nic        Restart network adapters (apply MAC changes)\n\n"
+        "  reset-nic        Restart network adapters (apply MAC changes)\n"
+        "  dse-load <drv> <vuln>  Load driver unsigned via DSE bypass\n"
+        "  dse-status       Show DSE / test-signing state\n\n"
         "Spoof flags: storage smbios network registry gpu all\n",
         KASS_VERSION_MAJOR, KASS_VERSION_MINOR);
 }
@@ -127,6 +130,40 @@ int main(int argc, char* argv[])
     if (strcmp(cmd, "reset-nic") == 0) {
         ResetNics();
         return 0;
+    }
+
+    if (strcmp(cmd, "dse-status") == 0) {
+        std::printf("=== DSE Status ===\n");
+        std::printf("  DSE Enabled:     %s\n",
+                    kass::dse::DseBypass::IsDseEnabled() ? "YES" : "NO");
+        std::printf("  Test Signing:    %s\n",
+                    kass::dse::DseBypass::IsTestSigningOn() ? "ON" : "OFF");
+        return 0;
+    }
+
+    if (strcmp(cmd, "dse-load") == 0) {
+        if (argc < 4) {
+            std::fprintf(stderr,
+                "Usage: kass-loader dse-load <kass.sys> <vuln-driver.sys>\n\n"
+                "Loads kass.sys unsigned by exploiting a vulnerable signed driver\n"
+                "to temporarily disable DSE. No test signing needed.\n\n"
+                "Supported vuln drivers: iqvw64e.sys, RTCore64.sys\n");
+            return 1;
+        }
+        int len1 = MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, nullptr, 0);
+        std::wstring driverPath(len1, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, argv[2], -1, driverPath.data(), len1);
+        driverPath.resize(len1 - 1);
+
+        int len2 = MultiByteToWideChar(CP_UTF8, 0, argv[3], -1, nullptr, 0);
+        std::wstring vulnPath(len2, L'\0');
+        MultiByteToWideChar(CP_UTF8, 0, argv[3], -1, vulnPath.data(), len2);
+        vulnPath.resize(len2 - 1);
+
+        kass::dse::DseBypass dse;
+        if (dse.LoadDriverUnsigned(driverPath, L"KassMonitor", vulnPath))
+            return 0;
+        return 1;
     }
 
     /* Commands that need driver communication */

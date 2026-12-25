@@ -8,16 +8,18 @@ add_executable(kass-loader
     src/main.cpp
     src/service.cpp
     src/comms.cpp
+    src/dse_bypass.cpp
 )
 
 target_include_directories(kass-loader PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/../shared
 )
 
-# SCM + device I/O APIs
+# SCM + device I/O APIs + process enumeration
 target_link_libraries(kass-loader PRIVATE
     advapi32
     kernel32
+    psapi
 )
 
 if(MSVC)

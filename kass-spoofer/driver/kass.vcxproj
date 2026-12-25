@@ -120,6 +120,7 @@
     <ClCompile Include="src\firmware.c" />
     <ClCompile Include="src\timing.c" />
     <ClCompile Include="src\dse.c" />
+    <ClCompile Include="src\ndis_mac.c" />
   </ItemGroup>
 
   <ItemGroup>
