@@ -32,10 +32,28 @@ struct CrossRefEntry {
     int score;
 };
 
+struct IntegrityEntry {
+    std::string dll_name;
+    std::string function_name;
+    uint64_t address;
+    bool iat_modified;
+    bool prologue_patched;
+};
+
+struct ModuleEntry {
+    std::string description;
+    uint64_t address;
+    size_t size;
+    bool is_hidden;
+    bool is_injected;
+};
+
 struct ScoreSummary {
     int timing;
     int cross_ref;
     int registry;
+    int integrity;
+    int modules;
     int total;
     const char* verdict;
 };
@@ -49,6 +67,8 @@ struct ReportData {
     ScoreSummary spoofed_score;
     std::vector<TimingEntry> timing_checks;
     std::vector<CrossRefEntry> cross_ref_checks;
+    std::vector<IntegrityEntry> integrity_findings;
+    std::vector<ModuleEntry> module_anomalies;
 };
 
 [[nodiscard]] std::string generate_html_report(const ReportData& data);

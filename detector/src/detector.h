@@ -5,9 +5,16 @@
 
 namespace hwid::detect {
 
-[[nodiscard]] FinalReport run_detection(const std::string& json_path);
-void print_report(const std::string& json_path, const FinalReport& report,
-                  const TimingReport& timing, const CrossRefReport& xref,
-                  const RegistryReport& registry);
+struct DetectionResults {
+    TimingReport timing;
+    CrossRefReport xref;
+    RegistryReport registry;
+    IntegrityReport integrity;
+    ModuleScanReport modules;
+    FinalReport report;
+};
+
+[[nodiscard]] DetectionResults run_detection(const std::string& json_path);
+void print_report(const DetectionResults& results);
 
 } // namespace hwid::detect

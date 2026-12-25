@@ -373,7 +373,7 @@ void send_response(SOCKET sock, int status, const char* content_type,
         if (i) js += ',';
         const auto& t = timing_spoof.results[i];
         double ratio = t.baseline_us > 0 ? t.measured_us / t.baseline_us : 0.0;
-        js += "{\"name\":\""; js += esc_json(t.identifier);
+        js += "{\"name\":\""; js += esc_json(t.identifier_name);
         js += "\",\"measured\":"; js += std::to_string(t.measured_us);
         js += ",\"baseline\":"; js += std::to_string(t.baseline_us);
         js += ",\"ratio\":"; js += std::to_string(ratio);

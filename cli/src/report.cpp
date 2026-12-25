@@ -3,6 +3,8 @@
 #include "timing_checks.h"
 #include "cross_reference.h"
 #include "registry_analyzer.h"
+#include "integrity_scanner.h"
+#include "module_scanner.h"
 #include "scoring.h"
 
 #include <cstdio>
@@ -119,9 +121,11 @@ void print_comparison(const std::string& baseline_path, const std::string& spoof
     auto xref_clean    = detect::analyze_cross_references(baseline_path);
     auto xref_spoof    = detect::analyze_cross_references(spoofed_path);
     auto reg_report    = detect::analyze_registry();
+    auto integrity     = detect::scan_code_integrity();
+    auto modules       = detect::scan_modules_and_memory();
 
-    auto score_clean   = detect::compute_score(timing_clean, xref_clean, reg_report);
-    auto score_spoof   = detect::compute_score(timing_spoof, xref_spoof, reg_report);
+    auto score_clean   = detect::compute_score(timing_clean, xref_clean, reg_report, integrity, modules);
+    auto score_spoof   = detect::compute_score(timing_spoof, xref_spoof, reg_report, integrity, modules);
 
     std::printf("  DETECTION RESULTS\n");
     print_separator(50);
@@ -130,6 +134,8 @@ void print_comparison(const std::string& baseline_path, const std::string& spoof
     std::printf("  %-20s | %6d     | %6d\n", "Timing Score",    score_clean.timing_score,    score_spoof.timing_score);
     std::printf("  %-20s | %6d     | %6d\n", "Cross-Ref Score",  score_clean.cross_ref_score, score_spoof.cross_ref_score);
     std::printf("  %-20s | %6d     | %6d\n", "Registry Score",   score_clean.registry_score,  score_spoof.registry_score);
+    std::printf("  %-20s | %6d     | %6d\n", "Integrity Score",  score_clean.integrity_score, score_spoof.integrity_score);
+    std::printf("  %-20s | %6d     | %6d\n", "Module Score",     score_clean.module_score,    score_spoof.module_score);
     print_separator(50);
     std::printf("  %-20s | %6d     | %6d\n", "TOTAL",            score_clean.total_score,     score_spoof.total_score);
     std::printf("  %-20s | %-10s | %-10s\n", "Verdict",

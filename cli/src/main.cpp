@@ -8,6 +8,8 @@
 #include "timing_checks.h"
 #include "cross_reference.h"
 #include "registry_analyzer.h"
+#include "integrity_scanner.h"
+#include "module_scanner.h"
 #include "scoring.h"
 #include "spoof_profiles.h"
 
@@ -69,14 +71,10 @@ int cmd_detect(int argc, char* argv[]) {
     std::printf("=== HWID Shield - Detect ===\n\n");
     std::printf("Analyzing: %s\n\n", json_path.c_str());
 
-    auto timing = hwid::detect::analyze_timings(json_path);
-    auto xref = hwid::detect::analyze_cross_references(json_path);
-    auto registry = hwid::detect::analyze_registry();
-    auto report = hwid::detect::compute_score(timing, xref, registry);
+    auto results = hwid::detect::run_detection(json_path);
+    hwid::detect::print_report(results);
 
-    hwid::detect::print_report(json_path, report, timing, xref, registry);
-
-    return report.verdict == hwid::detect::Verdict::CLEAN ? 0 : 1;
+    return results.report.verdict == hwid::detect::Verdict::CLEAN ? 0 : 1;
 }
 
 int cmd_test(int argc, char* argv[]) {
@@ -156,8 +154,10 @@ int cmd_test(int argc, char* argv[]) {
     auto xref_clean    = hwid::detect::analyze_cross_references(result.baseline_json_path);
     auto xref_spoof    = hwid::detect::analyze_cross_references(result.spoofed_json_path);
     auto reg_report    = hwid::detect::analyze_registry();
-    auto score_clean   = hwid::detect::compute_score(timing_clean, xref_clean, reg_report);
-    auto score_spoof   = hwid::detect::compute_score(timing_spoof, xref_spoof, reg_report);
+    auto integrity     = hwid::detect::scan_code_integrity();
+    auto modules       = hwid::detect::scan_modules_and_memory();
+    auto score_clean   = hwid::detect::compute_score(timing_clean, xref_clean, reg_report, integrity, modules);
+    auto score_spoof   = hwid::detect::compute_score(timing_spoof, xref_spoof, reg_report, integrity, modules);
 
     auto baseline_data = hwid::collect_all();
 
@@ -232,18 +232,20 @@ int cmd_test(int argc, char* argv[]) {
 
     report_data.clean_score = {
         score_clean.timing_score, score_clean.cross_ref_score,
-        score_clean.registry_score, score_clean.total_score,
+        score_clean.registry_score, score_clean.integrity_score,
+        score_clean.module_score, score_clean.total_score,
         hwid::detect::verdict_string(score_clean.verdict)
     };
     report_data.spoofed_score = {
         score_spoof.timing_score, score_spoof.cross_ref_score,
-        score_spoof.registry_score, score_spoof.total_score,
+        score_spoof.registry_score, score_spoof.integrity_score,
+        score_spoof.module_score, score_spoof.total_score,
         hwid::detect::verdict_string(score_spoof.verdict)
     };
 
     for (const auto& t : timing_spoof.results) {
         report_data.timing_checks.push_back({
-            t.identifier, t.measured_us, t.baseline_us,
+            t.identifier_name, t.measured_us, t.baseline_us,
             t.baseline_us > 0 ? t.measured_us / t.baseline_us : 0.0,
             t.flagged
         });
@@ -252,6 +254,21 @@ int cmd_test(int argc, char* argv[]) {
     for (const auto& x : xref_spoof.results) {
         report_data.cross_ref_checks.push_back({
             x.check_name, x.detail, x.flagged, x.score_contribution
+        });
+    }
+
+    for (const auto& h : integrity.findings) {
+        report_data.integrity_findings.push_back({
+            h.dll_name, h.function_name,
+            static_cast<uint64_t>(h.address),
+            h.iat_modified, h.prologue_patched
+        });
+    }
+
+    for (const auto& a : modules.anomalies) {
+        report_data.module_anomalies.push_back({
+            a.description, static_cast<uint64_t>(a.address),
+            a.size, a.is_hidden_module, a.is_injected_code
         });
     }
 

@@ -54,10 +54,30 @@ void json_xref(std::string& js, const CrossRefEntry& c) {
     js += "}";
 }
 
+void json_integrity(std::string& js, const IntegrityEntry& e) {
+    js += "{\"dll\":\""; js += esc(e.dll_name);
+    js += "\",\"func\":\""; js += esc(e.function_name);
+    js += "\",\"address\":"; js += std::to_string(e.address);
+    js += ",\"iat\":"; js += e.iat_modified ? "true" : "false";
+    js += ",\"inline\":"; js += e.prologue_patched ? "true" : "false";
+    js += "}";
+}
+
+void json_module(std::string& js, const ModuleEntry& m) {
+    js += "{\"desc\":\""; js += esc(m.description);
+    js += "\",\"address\":"; js += std::to_string(m.address);
+    js += ",\"size\":"; js += std::to_string(m.size);
+    js += ",\"hidden\":"; js += m.is_hidden ? "true" : "false";
+    js += ",\"injected\":"; js += m.is_injected ? "true" : "false";
+    js += "}";
+}
+
 void json_score(std::string& js, const ScoreSummary& s) {
     js += "{\"timing\":"; js += std::to_string(s.timing);
     js += ",\"cross_ref\":"; js += std::to_string(s.cross_ref);
     js += ",\"registry\":"; js += std::to_string(s.registry);
+    js += ",\"integrity\":"; js += std::to_string(s.integrity);
+    js += ",\"modules\":"; js += std::to_string(s.modules);
     js += ",\"total\":"; js += std::to_string(s.total);
     js += ",\"verdict\":\""; js += s.verdict;
     js += "\"}";
@@ -98,6 +118,20 @@ void json_score(std::string& js, const ScoreSummary& s) {
     for (size_t i = 0; i < d.cross_ref_checks.size(); ++i) {
         if (i) js += ',';
         json_xref(js, d.cross_ref_checks[i]);
+    }
+    js += "],";
+
+    js += "\"integrity_findings\":[";
+    for (size_t i = 0; i < d.integrity_findings.size(); ++i) {
+        if (i) js += ',';
+        json_integrity(js, d.integrity_findings[i]);
+    }
+    js += "],";
+
+    js += "\"module_anomalies\":[";
+    for (size_t i = 0; i < d.module_anomalies.size(); ++i) {
+        if (i) js += ',';
+        json_module(js, d.module_anomalies[i]);
     }
     js += "]}";
 
@@ -214,8 +248,16 @@ function render(){
   h+=`</div><div class="det-card"><h4>Cross-Reference Checks</h4>`;
   for(const c of d.cross_ref_checks){h+=`<div class="det-row${c.flagged?' flagged':''}"><span class="check-name">${c.name.replace(/_/g,' ')}</span><span class="check-score">${c.flagged?'+'+c.score+' FLAGGED':'OK'}</span></div>`;}
   h+=`</div></div></div>`;
-  h+=`<div class="section"><div class="section-title"><span class="dot" style="background:var(--yellow)"></span>Score Breakdown</div><div class="det-grid"><div class="det-card"><h4>Clean Run</h4><div class="det-row"><span class="check-name">Timing</span><span class="check-score">${d.detection.clean.timing}</span></div><div class="det-row"><span class="check-name">Cross-reference</span><span class="check-score">${d.detection.clean.cross_ref}</span></div><div class="det-row"><span class="check-name">Registry</span><span class="check-score">${d.detection.clean.registry}</span></div><div class="det-row" style="font-weight:700;border-top:2px solid var(--border)"><span>Total</span><span class="check-score">${d.detection.clean.total} / 100</span></div></div>`;
-  h+=`<div class="det-card"><h4>Spoofed Run</h4><div class="det-row${d.detection.spoofed.timing>0?' flagged':''}"><span class="check-name">Timing</span><span class="check-score">${d.detection.spoofed.timing}</span></div><div class="det-row${d.detection.spoofed.cross_ref>0?' flagged':''}"><span class="check-name">Cross-reference</span><span class="check-score">${d.detection.spoofed.cross_ref}</span></div><div class="det-row${d.detection.spoofed.registry>0?' flagged':''}"><span class="check-name">Registry</span><span class="check-score">${d.detection.spoofed.registry}</span></div><div class="det-row" style="font-weight:700;border-top:2px solid var(--border)"><span>Total</span><span class="check-score">${d.detection.spoofed.total} / 100</span></div></div></div></div>`;
+  if(d.integrity_findings.length>0||d.module_anomalies.length>0){h+=`<div class="section"><div class="section-title"><span class="dot" style="background:var(--red)"></span>Code Integrity &amp; Module Scan</div><div class="det-grid">`;
+  h+=`<div class="det-card"><h4>Hook Detection</h4>`;
+  if(d.integrity_findings.length===0){h+=`<div class="det-row"><span class="check-name" style="color:var(--green)">No hooks detected</span></div>`;}
+  for(const f of d.integrity_findings){h+=`<div class="det-row flagged"><span class="check-name">${f.dll}!${f.func}</span><span class="check-score">${f.iat?'IAT ':''}${f.inline?'INLINE ':''}</span></div>`;}
+  h+=`</div><div class="det-card"><h4>Memory Anomalies</h4>`;
+  if(d.module_anomalies.length===0){h+=`<div class="det-row"><span class="check-name" style="color:var(--green)">No anomalies</span></div>`;}
+  for(const m of d.module_anomalies){h+=`<div class="det-row flagged"><span class="check-name">${m.desc}</span><span class="check-score">0x${m.address.toString(16).toUpperCase()}</span></div>`;}
+  h+=`</div></div></div>`;}
+  h+=`<div class="section"><div class="section-title"><span class="dot" style="background:var(--yellow)"></span>Score Breakdown</div><div class="det-grid"><div class="det-card"><h4>Clean Run</h4><div class="det-row"><span class="check-name">Timing</span><span class="check-score">${d.detection.clean.timing}</span></div><div class="det-row"><span class="check-name">Cross-reference</span><span class="check-score">${d.detection.clean.cross_ref}</span></div><div class="det-row"><span class="check-name">Registry</span><span class="check-score">${d.detection.clean.registry}</span></div><div class="det-row"><span class="check-name">Integrity</span><span class="check-score">${d.detection.clean.integrity}</span></div><div class="det-row"><span class="check-name">Modules</span><span class="check-score">${d.detection.clean.modules}</span></div><div class="det-row" style="font-weight:700;border-top:2px solid var(--border)"><span>Total</span><span class="check-score">${d.detection.clean.total} / 100</span></div></div>`;
+  h+=`<div class="det-card"><h4>Spoofed Run</h4><div class="det-row${d.detection.spoofed.timing>0?' flagged':''}"><span class="check-name">Timing</span><span class="check-score">${d.detection.spoofed.timing}</span></div><div class="det-row${d.detection.spoofed.cross_ref>0?' flagged':''}"><span class="check-name">Cross-reference</span><span class="check-score">${d.detection.spoofed.cross_ref}</span></div><div class="det-row${d.detection.spoofed.registry>0?' flagged':''}"><span class="check-name">Registry</span><span class="check-score">${d.detection.spoofed.registry}</span></div><div class="det-row${d.detection.spoofed.integrity>0?' flagged':''}"><span class="check-name">Integrity</span><span class="check-score">${d.detection.spoofed.integrity}</span></div><div class="det-row${d.detection.spoofed.modules>0?' flagged':''}"><span class="check-name">Modules</span><span class="check-score">${d.detection.spoofed.modules}</span></div><div class="det-row" style="font-weight:700;border-top:2px solid var(--border)"><span>Total</span><span class="check-score">${d.detection.spoofed.total} / 100</span></div></div></div></div>`;
   const sv=d.detection.spoofed.verdict;const sc=sv==='CLEAN'?'fail':sv==='SPOOFED'?'pass':'warn';
   const sm=sv==='CLEAN'?'Spoofing was NOT detected. Your anti-cheat needs stronger checks.':sv==='SPOOFED'?'Spoofing was successfully detected. Your anti-cheat caught the spoof.':'Spoofing raised suspicion but did not reach SPOOFED threshold. Consider tuning check weights.';
   h+=`<div class="summary ${sc}"><div class="big">${sv==='CLEAN'?'&#10060;':sv==='SPOOFED'?'&#9989;':'&#9888;'} ${sm}</div><div class="detail">${changed} identifier(s) spoofed &middot; ${detected} detection flag(s) raised &middot; Score: ${d.detection.clean.total} &rarr; ${d.detection.spoofed.total}</div></div>`;
