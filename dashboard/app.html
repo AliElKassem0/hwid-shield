@@ -1,0 +1,532 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HWID Shield</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0d1117;--surface:#161b22;--surface2:#1c2128;--border:#30363d;
+  --text:#e6edf3;--dim:#8b949e;--accent:#58a6ff;
+  --green:#3fb950;--red:#f85149;--yellow:#d29922;--purple:#bc8cff;
+  --mono:'Cascadia Code','Fira Code','Consolas','Courier New',monospace;
+  --sans:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;
+}
+html,body{height:100%}
+body{background:var(--bg);color:var(--text);font-family:var(--sans);overflow:hidden}
+
+.app{display:flex;height:100vh}
+
+/* === SIDEBAR === */
+.sidebar{width:300px;background:var(--surface);border-right:1px solid var(--border);display:flex;flex-direction:column;flex-shrink:0;overflow-y:auto}
+.sidebar-header{padding:24px 20px 16px;border-bottom:1px solid var(--border)}
+.logo{font-size:1.3rem;font-weight:700;display:flex;align-items:center;gap:10px}
+.logo .icon{width:28px;height:28px;background:var(--accent);border-radius:6px;display:flex;align-items:center;justify-content:center;font-size:14px;color:#fff}
+.logo-sub{color:var(--dim);font-size:0.75rem;margin-top:4px;letter-spacing:0.5px}
+
+.sidebar-section{padding:16px 20px;border-bottom:1px solid var(--border)}
+.sidebar-section h3{font-size:0.7rem;text-transform:uppercase;letter-spacing:1.5px;color:var(--dim);margin-bottom:12px;font-weight:600}
+
+.status-dot{width:8px;height:8px;border-radius:50%;display:inline-block;margin-right:8px}
+.status-dot.ready{background:var(--green)}
+.status-dot.busy{background:var(--yellow);animation:pulse 1s infinite}
+.status-dot.error{background:var(--red)}
+.status-line{font-size:0.85rem;display:flex;align-items:center}
+
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:0.4}}
+
+select{width:100%;padding:8px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:0.85rem;font-family:var(--sans);cursor:pointer;appearance:none;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath fill='%238b949e' d='M2 4l4 4 4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}
+select:focus{outline:none;border-color:var(--accent)}
+
+.check-group{display:flex;flex-direction:column;gap:6px}
+.check-group label{display:flex;align-items:center;gap:10px;font-size:0.85rem;cursor:pointer;padding:4px 0}
+.check-group input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent);cursor:pointer}
+
+.btn{width:100%;padding:10px;border:none;border-radius:8px;font-size:0.85rem;font-weight:600;font-family:var(--sans);cursor:pointer;transition:all 0.15s;display:flex;align-items:center;justify-content:center;gap:8px}
+.btn:disabled{opacity:0.5;cursor:not-allowed}
+.btn-collect{background:var(--surface2);color:var(--accent);border:1px solid var(--accent);margin-bottom:8px}
+.btn-collect:hover:not(:disabled){background:rgba(88,166,255,0.1)}
+.btn-spoof{background:linear-gradient(135deg,var(--purple),var(--accent));color:#fff}
+.btn-spoof:hover:not(:disabled){filter:brightness(1.1)}
+.btn-group{padding:16px 20px}
+
+.sidebar-footer{margin-top:auto;padding:16px 20px;border-top:1px solid var(--border);font-size:0.72rem;color:var(--dim)}
+
+/* === MAIN CONTENT === */
+.content{flex:1;overflow-y:auto;padding:24px 32px}
+
+/* Idle state */
+.idle-view{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;text-align:center;color:var(--dim)}
+.idle-icon{width:80px;height:80px;border:2px solid var(--border);border-radius:16px;display:flex;align-items:center;justify-content:center;font-size:36px;margin-bottom:20px;color:var(--accent);opacity:0.5}
+.idle-title{font-size:1.3rem;font-weight:600;color:var(--text);margin-bottom:8px}
+.idle-desc{font-size:0.9rem;max-width:400px;line-height:1.6}
+
+/* Loading state */
+.loading-view{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%}
+.spinner{width:40px;height:40px;border:3px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin 0.8s linear infinite;margin-bottom:16px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.loading-text{color:var(--dim);font-size:0.9rem}
+.loading-steps{margin-top:16px;text-align:left}
+.loading-steps .step{padding:4px 0;font-size:0.85rem;color:var(--dim);display:flex;align-items:center;gap:8px}
+.loading-steps .step.done{color:var(--green)}
+.loading-steps .step.active{color:var(--accent)}
+
+/* Results */
+.results{max-width:1100px}
+.results .section{margin-bottom:28px}
+
+/* Summary cards row */
+.cards{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:24px}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:16px}
+.card .label{color:var(--dim);font-size:0.7rem;text-transform:uppercase;letter-spacing:1px;margin-bottom:6px}
+.card .value{font-size:1.8rem;font-weight:700;font-family:var(--mono)}
+.card .sub{color:var(--dim);font-size:0.75rem;margin-top:4px}
+.verdict-clean .value{color:var(--green)}
+.verdict-suspicious .value{color:var(--yellow)}
+.verdict-spoofed .value{color:var(--red)}
+.meter{height:5px;background:var(--surface2);border-radius:3px;margin-top:10px;overflow:hidden}
+.meter-fill{height:100%;border-radius:3px;transition:width 0.6s ease}
+.meter-green{background:var(--green)}.meter-yellow{background:var(--yellow)}.meter-red{background:var(--red)}
+
+.section-title{font-size:1rem;font-weight:600;margin-bottom:12px;padding-bottom:6px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px}
+.section-title .dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+
+/* Table */
+.cmp-table{width:100%;border-collapse:separate;border-spacing:0;background:var(--surface);border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.cmp-table th{background:var(--surface2);color:var(--dim);font-size:0.7rem;text-transform:uppercase;letter-spacing:0.5px;padding:10px 14px;text-align:left;font-weight:600}
+.cmp-table td{padding:8px 14px;border-top:1px solid var(--border);font-size:0.85rem}
+.cmp-table tr:hover td{background:rgba(88,166,255,0.04)}
+.mono{font-family:var(--mono);font-size:0.78rem;word-break:break-all}
+.diff-changed{color:var(--red);font-weight:600}
+.diff-badge{font-weight:700;font-family:var(--mono);font-size:0.8rem}
+
+/* Timing bars */
+.timing-container{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px}
+.timing-legend{display:flex;gap:16px;margin-bottom:10px;font-size:0.7rem;color:var(--dim)}
+.timing-legend span{display:flex;align-items:center;gap:4px}
+.timing-legend .swatch{width:10px;height:10px;border-radius:2px}
+.timing-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--border)}
+.timing-row:last-child{border-bottom:none}
+.timing-label{width:120px;font-size:0.8rem;color:var(--dim);flex-shrink:0}
+.timing-bars{flex:1;display:flex;flex-direction:column;gap:3px}
+.timing-bar{display:flex;align-items:center;gap:6px}
+.timing-bar-label{width:50px;font-size:0.65rem;color:var(--dim);text-align:right;flex-shrink:0}
+.timing-bar-track{flex:1;height:14px;background:var(--surface2);border-radius:3px;overflow:hidden}
+.timing-bar-fill{height:100%;border-radius:3px;min-width:2px}
+.timing-bar-fill.clean{background:var(--accent)}
+.timing-bar-fill.spoofed{background:var(--purple)}
+.timing-bar-value{font-family:var(--mono);font-size:0.68rem;width:60px;text-align:right;flex-shrink:0}
+.timing-flag{color:var(--red);font-size:0.65rem;font-weight:600;width:45px;text-align:center;flex-shrink:0}
+
+/* Detection grid */
+.det-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.det-card{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px}
+.det-card h4{font-size:0.75rem;color:var(--dim);margin-bottom:10px;text-transform:uppercase;letter-spacing:0.5px}
+.det-row{display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--border);font-size:0.8rem}
+.det-row:last-child{border-bottom:none}
+.det-row .check-name{color:var(--dim)}
+.det-row .check-score{font-family:var(--mono);font-weight:600}
+.det-row.flagged .check-score{color:var(--red)}
+
+/* Summary banner */
+.summary{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:20px;text-align:center}
+.summary .big{font-size:1.1rem;font-weight:600;margin-bottom:6px}
+.summary .detail{color:var(--dim);font-size:0.85rem}
+.summary.pass{border-color:var(--green);background:rgba(63,185,80,0.06)}
+.summary.warn{border-color:var(--yellow);background:rgba(210,153,34,0.06)}
+.summary.fail{border-color:var(--red);background:rgba(248,81,73,0.06)}
+
+/* Collect-only results */
+.collect-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.collect-item{background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px}
+.collect-item .ci-label{font-size:0.7rem;text-transform:uppercase;letter-spacing:1px;color:var(--dim);margin-bottom:6px}
+.collect-item .ci-value{font-family:var(--mono);font-size:0.85rem;word-break:break-all}
+.collect-item .ci-time{font-size:0.7rem;color:var(--dim);margin-top:4px}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="sidebar-header">
+      <div class="logo">
+        <div class="icon">S</div>
+        <span>HWID Shield</span>
+      </div>
+      <div class="logo-sub">Red/Blue Team HWID Toolkit</div>
+    </div>
+
+    <div class="sidebar-section">
+      <h3>System Status</h3>
+      <div class="status-line">
+        <span class="status-dot ready" id="statusDot"></span>
+        <span id="statusText">Ready</span>
+      </div>
+    </div>
+
+    <div class="sidebar-section">
+      <h3>Spoof Profile</h3>
+      <select id="profileSelect"></select>
+    </div>
+
+    <div class="sidebar-section">
+      <h3>Spoof Targets</h3>
+      <div class="check-group">
+        <label><input type="checkbox" id="chkDisk" checked> Disk Serial</label>
+        <label><input type="checkbox" id="chkBios" checked> BIOS UUID</label>
+        <label><input type="checkbox" id="chkMac" checked> MAC Address</label>
+        <label><input type="checkbox" id="chkGpu" checked> GPU Info</label>
+        <label><input type="checkbox" id="chkMonitor" checked> Monitor EDID</label>
+        <label><input type="checkbox" id="chkRam" checked> RAM Serials</label>
+        <label><input type="checkbox" id="chkNtfs" checked> NTFS Timestamp</label>
+        <label><input type="checkbox" id="chkInstall" checked> Install Date</label>
+        <label><input type="checkbox" id="chkRegistry" checked> Registry History</label>
+      </div>
+      <div style="margin-top:8px;display:flex;gap:6px">
+        <button class="btn btn-collect" style="font-size:0.72rem;padding:5px 0;flex:1" onclick="toggleAll(true)">All</button>
+        <button class="btn btn-collect" style="font-size:0.72rem;padding:5px 0;flex:1" onclick="toggleAll(false)">None</button>
+      </div>
+    </div>
+
+    <div class="btn-group">
+      <button class="btn btn-collect" id="btnCollect" onclick="doCollect()">Collect HWIDs</button>
+      <button class="btn btn-spoof" id="btnSpoof" onclick="doSpoof()">Spoof &amp; Compare</button>
+    </div>
+
+    <div class="sidebar-footer">
+      hwid-shield v1.0 &mdash; Portfolio Demo<br>
+      Anti-cheat HWID fingerprinting
+    </div>
+  </aside>
+
+  <main class="content" id="main">
+    <div class="idle-view" id="idleView">
+      <div class="idle-icon">S</div>
+      <div class="idle-title">HWID Shield</div>
+      <div class="idle-desc">
+        Collect your hardware fingerprint or run a spoof comparison test.
+        Select a profile and targets, then click an action to begin.
+      </div>
+    </div>
+  </main>
+</div>
+
+<script>
+const MOCK = {
+  profiles: [
+    {index:0, name:"gaming_rig_alpha", disk:"SAMSUNG_MZ7LH480HAHQ", uuid:"F0E1D2C3-B4A5-9687-7654-321FEDCBA098", mac:"48:2A:E3:7F:91:0D", gpu:"PCI\\VEN_1002&DEV_1636&SUBSYS_380D103C"},
+    {index:1, name:"office_workstation", disk:"WDC_WD40EZRZ-00WN9B0", uuid:"12345678-ABCD-EF01-2345-6789ABCDEF01", mac:"D4:5D:64:51:07:E3", gpu:"PCI\\VEN_8086&DEV_5917"},
+    {index:2, name:"laptop_stealth", disk:"KINGSTON_SA400S37240G", uuid:"AABBCCDD-1122-3344-5566-778899AABBCC", mac:"00:1A:2B:3C:4D:5E", gpu:"PCI\\VEN_10DE&DEV_1C8D"}
+  ],
+  collect: {
+    identifiers: [
+      {name:"Disk Serial", key:"disk_serial", value:"WD-WMC4N0K1J2E3", timing_us:482.3},
+      {name:"BIOS UUID", key:"bios_uuid", value:"A1B2C3D4-E5F6-7890-ABCD-EF1234567890", timing_us:189.1},
+      {name:"CPU ID", key:"cpu_id", value:"GenuineIntel-000906A3", timing_us:8.4},
+      {name:"MAC Addresses", key:"mac_addresses", value:"2C:56:DC:A1:B2:C3", timing_us:756.2},
+      {name:"GPU Info", key:"gpu_info", value:"PCI\\VEN_10DE&DEV_2504[31.0.15.3623]", timing_us:1423.8},
+      {name:"Monitor EDID", key:"monitor_edid", value:"LG-TV-SN:00A1B2C3", timing_us:1105.3},
+      {name:"RAM Serials", key:"ram_serials", value:"93A21F4B,7E5D038C", timing_us:187.6},
+      {name:"NTFS Timestamp", key:"ntfs_timestamp", value:"0001ABCDEF012345|2023-06-15T10:30:22", timing_us:580.9},
+      {name:"Install Date", key:"install_date", value:"2023-06-15T08:12:44", timing_us:275.1},
+      {name:"Reg History", key:"registry_history", value:"8A3F7E2D...C41B", timing_us:4821.5}
+    ],
+    hash:"a1b2c3d4e5f6..."
+  },
+  test: {
+    profile:"gaming_rig_alpha",
+    spoofed_targets:["disk","bios","mac","gpu","monitor","ram","ntfs","install","registry"],
+    timestamp:new Date().toISOString().slice(0,19),
+    identifiers:[
+      {name:"Disk Serial",key:"disk_serial",clean:"WD-WMC4N0K1J2E3",spoofed:"SAMSUNG_MZ7LH480HAHQ",clean_us:482.3,spoofed_us:1521.7,changed:true},
+      {name:"BIOS UUID",key:"bios_uuid",clean:"A1B2C3D4-E5F6-7890-ABCD-EF1234567890",spoofed:"F0E1D2C3-B4A5-9687-7654-321FEDCBA098",clean_us:189.1,spoofed_us:645.2,changed:true},
+      {name:"CPU ID",key:"cpu_id",clean:"GenuineIntel-000906A3",spoofed:"GenuineIntel-000906A3",clean_us:8.4,spoofed_us:9.1,changed:false},
+      {name:"MAC Addresses",key:"mac_addresses",clean:"2C:56:DC:A1:B2:C3",spoofed:"48:2A:E3:7F:91:0D",clean_us:756.2,spoofed_us:2890.4,changed:true},
+      {name:"GPU Info",key:"gpu_info",clean:"PCI\\VEN_10DE&DEV_2504[31.0.15.3623]",spoofed:"PCI\\VEN_1002&DEV_1636&SUBSYS_380D103C",clean_us:1423.8,spoofed_us:4820.1,changed:true},
+      {name:"Monitor EDID",key:"monitor_edid",clean:"LG-TV-SN:00A1B2C3",spoofed:"CNK8Y2LQ7R",clean_us:1105.3,spoofed_us:3210.4,changed:true},
+      {name:"RAM Serials",key:"ram_serials",clean:"93A21F4B,7E5D038C",spoofed:"93A42F18,93A42F18",clean_us:187.6,spoofed_us:620.8,changed:true},
+      {name:"NTFS Timestamp",key:"ntfs_timestamp",clean:"0001ABCDEF012345|2023-06-15T10:30:22",spoofed:"1A2B3C4D5E6F7A8B|2023-06-15T10:30:22",clean_us:580.9,spoofed_us:1540.3,changed:true},
+      {name:"Install Date",key:"install_date",clean:"2023-06-15T08:12:44",spoofed:"2024-01-01T00:00:00",clean_us:275.1,spoofed_us:810.6,changed:true},
+      {name:"Reg History",key:"registry_history",clean:"8A3F7E2D...C41B",spoofed:"D7F2E91A...8B3C",clean_us:4821.5,spoofed_us:9420.7,changed:true}
+    ],
+    detection:{
+      clean:{timing:0,cross_ref:0,registry:0,integrity:0,modules:0,total:0,verdict:"CLEAN"},
+      spoofed:{timing:45,cross_ref:25,registry:10,integrity:40,modules:25,total:100,verdict:"SPOOFED"}
+    },
+    integrity_findings:[
+      {dll:"kernel32.dll",func:"DeviceIoControl",iat_hooked:false,inline_hooked:true,address:"0x7FFE12340000"},
+      {dll:"kernel32.dll",func:"GetSystemFirmwareTable",iat_hooked:false,inline_hooked:true,address:"0x7FFE12345000"},
+      {dll:"iphlpapi.dll",func:"GetAdaptersAddresses",iat_hooked:false,inline_hooked:true,address:"0x7FFE56780000"},
+      {dll:"setupapi.dll",func:"SetupDiGetDeviceRegistryPropertyW",iat_hooked:false,inline_hooked:true,address:"0x7FFE9ABC0000"},
+      {dll:"advapi32.dll",func:"RegQueryValueExW",iat_hooked:false,inline_hooked:true,address:"0x7FFEDEAD0000"},
+      {dll:"advapi32.dll",func:"RegEnumKeyExW",iat_hooked:false,inline_hooked:true,address:"0x7FFEBEEF0000"}
+    ],
+    module_anomalies:[
+      {description:"PE image in memory not listed in PEB module list (hidden DLL)",address:"0x180000000",size:65536,hidden_module:true,injected_code:false},
+      {description:"RWX private memory region (likely injected code or trampoline)",address:"0x1F0000",size:4096,hidden_module:false,injected_code:true},
+      {description:"RWX private memory region (likely injected code or trampoline)",address:"0x1F1000",size:4096,hidden_module:false,injected_code:true}
+    ],
+    timing_checks:[
+      {name:"disk_serial",measured:1521.7,baseline:500,ratio:3.04,flagged:true},
+      {name:"bios_uuid",measured:645.2,baseline:200,ratio:3.23,flagged:true},
+      {name:"cpu_id",measured:9.1,baseline:10,ratio:0.91,flagged:false},
+      {name:"mac_addresses",measured:2890.4,baseline:800,ratio:3.61,flagged:true},
+      {name:"gpu_info",measured:4820.1,baseline:1500,ratio:3.21,flagged:true},
+      {name:"monitor_edid",measured:3210.4,baseline:1200,ratio:2.68,flagged:true},
+      {name:"ram_serials",measured:620.8,baseline:200,ratio:3.10,flagged:true},
+      {name:"ntfs_timestamp",measured:1540.3,baseline:600,ratio:2.57,flagged:true},
+      {name:"install_date",measured:810.6,baseline:300,ratio:2.70,flagged:true},
+      {name:"registry_history",measured:9420.7,baseline:5000,ratio:1.88,flagged:false}
+    ],
+    cross_ref_checks:[
+      {name:"disk_vs_ntfs",detail:"Disk serial vs NTFS volume",flagged:false,score:0},
+      {name:"install_vs_registry",detail:"Install date vs registry",flagged:false,score:0},
+      {name:"gpu_format",detail:"GPU device ID format check",flagged:true,score:20},
+      {name:"mac_count",detail:"MAC address count",flagged:false,score:0},
+      {name:"uuid_format",detail:"BIOS UUID format",flagged:false,score:0}
+    ]
+  }
+};
+
+let useMock = false;
+let busy = false;
+
+function toggleAll(state) {
+  ['chkDisk','chkBios','chkMac','chkGpu','chkMonitor','chkRam','chkNtfs','chkInstall','chkRegistry']
+    .forEach(id => document.getElementById(id).checked = state);
+}
+
+async function api(method, path, body) {
+  if (useMock) return mockApi(path);
+  try {
+    const opts = {method, headers:{'Content-Type':'application/json'}};
+    if (body) opts.body = JSON.stringify(body);
+    const r = await fetch(path, opts);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return await r.json();
+  } catch(e) {
+    useMock = true;
+    return mockApi(path);
+  }
+}
+
+function mockApi(path) {
+  return new Promise(resolve => {
+    setTimeout(() => {
+      if (path==='/api/profiles') resolve(MOCK.profiles);
+      else if (path==='/api/collect') resolve(MOCK.collect);
+      else if (path==='/api/test') resolve(MOCK.test);
+      else resolve({});
+    }, 1500);
+  });
+}
+
+function setStatus(state, text) {
+  const dot = document.getElementById('statusDot');
+  const txt = document.getElementById('statusText');
+  dot.className = 'status-dot ' + state;
+  txt.textContent = text;
+}
+
+function setBusy(b) {
+  busy = b;
+  document.getElementById('btnCollect').disabled = b;
+  document.getElementById('btnSpoof').disabled = b;
+}
+
+async function loadProfiles() {
+  const profiles = await api('GET','/api/profiles');
+  const sel = document.getElementById('profileSelect');
+  sel.innerHTML = '';
+  profiles.forEach(p => {
+    const o = document.createElement('option');
+    o.value = p.index;
+    o.textContent = p.name;
+    sel.appendChild(o);
+  });
+}
+
+function showLoading(title, steps) {
+  const main = document.getElementById('main');
+  let stepsHtml = steps.map((s,i) => `<div class="step" id="lstep${i}">${s}</div>`).join('');
+  main.innerHTML = `<div class="loading-view"><div class="spinner"></div><div class="loading-text">${title}</div><div class="loading-steps">${stepsHtml}</div></div>`;
+}
+
+function advanceStep(idx) {
+  const prev = document.getElementById('lstep'+(idx-1));
+  const cur = document.getElementById('lstep'+idx);
+  if (prev) prev.className = 'step done';
+  if (cur) cur.className = 'step active';
+}
+
+async function doCollect() {
+  if (busy) return;
+  setBusy(true);
+  setStatus('busy','Collecting...');
+  showLoading('Collecting Hardware Identifiers', [
+    'Opening device handles...',
+    'Reading SMBIOS firmware...',
+    'Querying network adapters...',
+    'Computing composite hash...'
+  ]);
+
+  advanceStep(0);
+  await new Promise(r=>setTimeout(r,400));
+  advanceStep(1);
+  await new Promise(r=>setTimeout(r,400));
+  advanceStep(2);
+
+  const data = await api('POST','/api/collect');
+
+  advanceStep(3);
+  await new Promise(r=>setTimeout(r,300));
+
+  renderCollectResults(data);
+  setStatus('ready','Collection complete');
+  setBusy(false);
+}
+
+function renderCollectResults(data) {
+  const main = document.getElementById('main');
+  let h = '<div class="results">';
+  h += `<div class="section"><div class="section-title"><span class="dot" style="background:var(--accent)"></span>Hardware Fingerprint</div>`;
+  h += '<div class="collect-grid">';
+  for (const id of data.identifiers) {
+    h += `<div class="collect-item"><div class="ci-label">${id.name}</div><div class="ci-value">${id.value||'(empty)'}</div><div class="ci-time">${id.timing_us.toFixed(1)} us</div></div>`;
+  }
+  h += '</div></div>';
+  if (data.hash) {
+    h += `<div class="section"><div class="section-title"><span class="dot" style="background:var(--green)"></span>Composite Hash</div><div style="background:var(--surface);border:1px solid var(--border);border-radius:8px;padding:14px"><code class="mono" style="font-size:0.9rem;color:var(--green)">${data.hash}</code></div></div>`;
+  }
+  h += '</div>';
+  main.innerHTML = h;
+}
+
+async function doSpoof() {
+  if (busy) return;
+  setBusy(true);
+  setStatus('busy','Spoofing...');
+
+  const profile = parseInt(document.getElementById('profileSelect').value);
+  const config = {
+    profile,
+    spoof_disk: document.getElementById('chkDisk').checked,
+    spoof_bios: document.getElementById('chkBios').checked,
+    spoof_mac: document.getElementById('chkMac').checked,
+    spoof_gpu: document.getElementById('chkGpu').checked,
+    spoof_monitor: document.getElementById('chkMonitor').checked,
+    spoof_ram: document.getElementById('chkRam').checked,
+    spoof_ntfs: document.getElementById('chkNtfs').checked,
+    spoof_install: document.getElementById('chkInstall').checked,
+    spoof_registry: document.getElementById('chkRegistry').checked
+  };
+
+  showLoading('Running Red/Blue Test', [
+    'Collecting clean baseline...',
+    'Configuring spoof profile...',
+    'Injecting spoof DLL...',
+    'Running spoofed collection...',
+    'Analyzing detection results...'
+  ]);
+
+  advanceStep(0);
+  await new Promise(r=>setTimeout(r,500));
+  advanceStep(1);
+  await new Promise(r=>setTimeout(r,400));
+  advanceStep(2);
+
+  const data = await api('POST','/api/test', config);
+
+  advanceStep(3);
+  await new Promise(r=>setTimeout(r,400));
+  advanceStep(4);
+  await new Promise(r=>setTimeout(r,300));
+
+  renderTestResults(data);
+  setStatus('ready','Test complete');
+  setBusy(false);
+}
+
+function renderTestResults(d) {
+  const main = document.getElementById('main');
+  const changed = d.identifiers.filter(i=>i.changed).length;
+  const integ = d.integrity_findings ? d.integrity_findings.length : 0;
+  const modAnom = d.module_anomalies ? d.module_anomalies.length : 0;
+  const detected = d.timing_checks.filter(t=>t.flagged).length + d.cross_ref_checks.filter(c=>c.flagged).length + integ + modAnom;
+  const maxT = Math.max(...d.timing_checks.map(t=>Math.max(t.measured,t.baseline)));
+  function mc(s){return s<=25?'meter-green':s<=60?'meter-yellow':'meter-red'}
+  function vc(v){return v==='CLEAN'?'verdict-clean':v==='SPOOFED'?'verdict-spoofed':'verdict-suspicious'}
+
+  let h = '<div class="results">';
+
+  // Cards
+  h += `<div class="cards">
+    <div class="card"><div class="label">Identifiers Spoofed</div><div class="value" style="color:var(--accent)">${changed} / ${d.identifiers.length}</div><div class="sub">Targets: ${d.spoofed_targets.join(', ')}</div></div>
+    <div class="card ${vc(d.detection.clean.verdict)}"><div class="label">Clean Score</div><div class="value">${d.detection.clean.total}</div><div class="sub">${d.detection.clean.verdict}</div><div class="meter"><div class="meter-fill ${mc(d.detection.clean.total)}" style="width:${d.detection.clean.total}%"></div></div></div>
+    <div class="card ${vc(d.detection.spoofed.verdict)}"><div class="label">Spoofed Score</div><div class="value">${d.detection.spoofed.total}</div><div class="sub">${d.detection.spoofed.verdict}</div><div class="meter"><div class="meter-fill ${mc(d.detection.spoofed.total)}" style="width:${d.detection.spoofed.total}%"></div></div></div>
+    <div class="card"><div class="label">Detection Flags</div><div class="value" style="color:${detected>0?'var(--green)':'var(--red)'}">${detected}</div><div class="sub">${detected>0?'Checks triggered':'No flags raised'}</div></div>
+  </div>`;
+
+  // Comparison table
+  h += `<div class="section"><div class="section-title"><span class="dot" style="background:var(--accent)"></span>Identifier Comparison</div><table class="cmp-table"><thead><tr><th>Identifier</th><th>Clean Value</th><th>Spoofed Value</th><th style="width:50px">Diff</th></tr></thead><tbody>`;
+  for(const id of d.identifiers){
+    const badge = id.changed ? '<span class="diff-badge" style="color:var(--red)">!=</span>' : '<span class="diff-badge" style="color:var(--green)">==</span>';
+    h += `<tr><td style="font-weight:500">${id.name}</td><td class="mono">${id.clean||'(empty)'}</td><td class="mono ${id.changed?'diff-changed':''}">${id.spoofed||'(empty)'}</td><td>${badge}</td></tr>`;
+  }
+  h += '</tbody></table></div>';
+
+  // Timing
+  h += `<div class="section"><div class="section-title"><span class="dot" style="background:var(--purple)"></span>Timing Analysis</div><div class="timing-container"><div class="timing-legend"><span><span class="swatch" style="background:var(--accent)"></span>Clean</span><span><span class="swatch" style="background:var(--purple)"></span>Spoofed</span><span style="margin-left:auto">Flagged if &gt; 3x baseline</span></div>`;
+  for(const t of d.timing_checks){
+    const ci=d.identifiers.find(i=>i.key===t.name);const cu=ci?ci.clean_us:t.baseline;
+    const cp=Math.min((cu/maxT)*100,100);const sp=Math.min((t.measured/maxT)*100,100);
+    h+=`<div class="timing-row"><div class="timing-label">${t.name.replace(/_/g,' ')}</div><div class="timing-bars"><div class="timing-bar"><div class="timing-bar-label">Clean</div><div class="timing-bar-track"><div class="timing-bar-fill clean" style="width:${cp}%"></div></div><div class="timing-bar-value">${cu.toFixed(0)} us</div></div><div class="timing-bar"><div class="timing-bar-label">Spoof</div><div class="timing-bar-track"><div class="timing-bar-fill spoofed" style="width:${sp}%"></div></div><div class="timing-bar-value">${t.measured.toFixed(0)} us</div></div></div><div class="timing-flag">${t.flagged?'&#9888; FLAG':''}</div></div>`;
+  }
+  h += '</div></div>';
+
+  // Detection breakdown
+  h += `<div class="section"><div class="section-title"><span class="dot" style="background:var(--green)"></span>Detection Breakdown</div><div class="det-grid"><div class="det-card"><h4>Timing Checks</h4>`;
+  for(const t of d.timing_checks) h+=`<div class="det-row${t.flagged?' flagged':''}"><span class="check-name">${t.name.replace(/_/g,' ')}</span><span class="check-score">${t.ratio.toFixed(1)}x ${t.flagged?'FLAGGED':'OK'}</span></div>`;
+  h+=`</div><div class="det-card"><h4>Cross-Reference Checks</h4>`;
+  for(const c of d.cross_ref_checks) h+=`<div class="det-row${c.flagged?' flagged':''}"><span class="check-name">${c.name.replace(/_/g,' ')}</span><span class="check-score">${c.flagged?'+'+c.score+' FLAGGED':'OK'}</span></div>`;
+  h += '</div></div></div>';
+
+  // Code Integrity Analysis (NEW)
+  if(d.integrity_findings && d.integrity_findings.length>0){
+    h+=`<div class="section"><div class="section-title"><span class="dot" style="background:var(--red)"></span>Code Integrity Analysis</div><table class="cmp-table"><thead><tr><th>DLL</th><th>Function</th><th>IAT Hooked</th><th>Inline Hooked</th><th>Address</th></tr></thead><tbody>`;
+    for(const f of d.integrity_findings){
+      h+=`<tr><td class="mono">${f.dll}</td><td class="mono">${f.func}</td><td>${f.iat_hooked?'<span style="color:var(--red)">YES</span>':'<span style="color:var(--green)">NO</span>'}</td><td>${f.inline_hooked?'<span style="color:var(--red)">YES</span>':'<span style="color:var(--green)">NO</span>'}</td><td class="mono">${f.address}</td></tr>`;
+    }
+    h+='</tbody></table></div>';
+  }
+
+  // Module & Memory Anomalies (NEW)
+  if(d.module_anomalies && d.module_anomalies.length>0){
+    h+=`<div class="section"><div class="section-title"><span class="dot" style="background:var(--red)"></span>Module &amp; Memory Anomalies</div><table class="cmp-table"><thead><tr><th>Finding</th><th>Address</th><th>Size</th><th>Type</th></tr></thead><tbody>`;
+    for(const a of d.module_anomalies){
+      const type = a.hidden_module?'<span style="color:var(--red)">HIDDEN DLL</span>':a.injected_code?'<span style="color:var(--red)">INJECTED CODE</span>':'<span style="color:var(--yellow)">SUSPICIOUS</span>';
+      h+=`<tr><td>${a.description}</td><td class="mono">${a.address}</td><td>${a.size} bytes</td><td>${type}</td></tr>`;
+    }
+    h+='</tbody></table></div>';
+  }
+
+  // Score breakdown
+  h += `<div class="section"><div class="section-title"><span class="dot" style="background:var(--yellow)"></span>Score Breakdown</div><div class="det-grid">
+    <div class="det-card"><h4>Clean Run</h4><div class="det-row"><span class="check-name">Timing</span><span class="check-score">${d.detection.clean.timing}</span></div><div class="det-row"><span class="check-name">Cross-reference</span><span class="check-score">${d.detection.clean.cross_ref}</span></div><div class="det-row"><span class="check-name">Registry</span><span class="check-score">${d.detection.clean.registry}</span></div><div class="det-row"><span class="check-name">Code Integrity</span><span class="check-score">${d.detection.clean.integrity||0}</span></div><div class="det-row"><span class="check-name">Module Scan</span><span class="check-score">${d.detection.clean.modules||0}</span></div><div class="det-row" style="font-weight:700;border-top:2px solid var(--border)"><span>Total</span><span class="check-score">${d.detection.clean.total} / 100</span></div></div>
+    <div class="det-card"><h4>Spoofed Run</h4><div class="det-row${d.detection.spoofed.timing>0?' flagged':''}"><span class="check-name">Timing</span><span class="check-score">${d.detection.spoofed.timing}</span></div><div class="det-row${d.detection.spoofed.cross_ref>0?' flagged':''}"><span class="check-name">Cross-reference</span><span class="check-score">${d.detection.spoofed.cross_ref}</span></div><div class="det-row${d.detection.spoofed.registry>0?' flagged':''}"><span class="check-name">Registry</span><span class="check-score">${d.detection.spoofed.registry}</span></div><div class="det-row${(d.detection.spoofed.integrity||0)>0?' flagged':''}"><span class="check-name">Code Integrity</span><span class="check-score">${d.detection.spoofed.integrity||0}</span></div><div class="det-row${(d.detection.spoofed.modules||0)>0?' flagged':''}"><span class="check-name">Module Scan</span><span class="check-score">${d.detection.spoofed.modules||0}</span></div><div class="det-row" style="font-weight:700;border-top:2px solid var(--border)"><span>Total</span><span class="check-score">${d.detection.spoofed.total} / 100</span></div></div>
+  </div></div>`;
+
+  // Summary
+  const sv=d.detection.spoofed.verdict;
+  const sc=sv==='CLEAN'?'fail':sv==='SPOOFED'?'pass':'warn';
+  const sm=sv==='CLEAN'?'Spoofing was NOT detected. Your anti-cheat needs stronger checks.':sv==='SPOOFED'?'Spoofing was successfully detected.':'Spoofing raised suspicion but did not reach SPOOFED threshold.';
+  h+=`<div class="summary ${sc}"><div class="big">${sv==='CLEAN'?'&#10060;':sv==='SPOOFED'?'&#9989;':'&#9888;'} ${sm}</div><div class="detail">${changed} identifier(s) spoofed &middot; ${detected} detection flag(s) raised &middot; Score: ${d.detection.clean.total} &rarr; ${d.detection.spoofed.total}</div></div>`;
+
+  h += '</div>';
+  main.innerHTML = h;
+}
+
+loadProfiles();
+</script>
+</body>
+</html>
