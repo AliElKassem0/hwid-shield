@@ -586,6 +586,8 @@ static bool CheckDirtyShutdown()
     return GetFileAttributesW(DIRTY_FILE) != INVALID_FILE_ATTRIBUTES;
 }
 
+static bool EnsureDriverService();
+
 /* ================================================================== */
 /*  Window procedure                                                   */
 /* ================================================================== */
@@ -609,6 +611,9 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
         SetTimer(hWnd, IDC_TIMER, 1000, NULL);
         AddLog(L"Kass Spoofer v2.0 initialized.");
         AddLog(L"Driver: 16 modules, 36KB. Elite tier.");
+
+        EnsureDriverService();
+        Sleep(500);
 
         if (OpenDriver()) {
             AddLog(L"Driver connection established.");
@@ -820,11 +825,108 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 }
 
 /* ================================================================== */
+/*  Admin elevation + service management                               */
+/* ================================================================== */
+
+static BOOL IsRunAsAdmin()
+{
+    BOOL admin = FALSE;
+    PSID adminGroup = NULL;
+    SID_IDENTIFIER_AUTHORITY ntAuth = SECURITY_NT_AUTHORITY;
+    if (AllocateAndInitializeSid(&ntAuth, 2, SECURITY_BUILTIN_DOMAIN_RID,
+            DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0, &adminGroup)) {
+        CheckTokenMembership(NULL, adminGroup, &admin);
+        FreeSid(adminGroup);
+    }
+    return admin;
+}
+
+static BOOL ElevateIfNeeded(HINSTANCE hInst)
+{
+    if (IsRunAsAdmin()) return TRUE;
+
+    wchar_t exePath[MAX_PATH];
+    GetModuleFileNameW(hInst, exePath, MAX_PATH);
+
+    SHELLEXECUTEINFOW sei = { sizeof(sei) };
+    sei.lpVerb = L"runas";
+    sei.lpFile = exePath;
+    sei.nShow  = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&sei)) {
+        ExitProcess(0);
+    }
+    return FALSE;
+}
+
+static void GetDriverPath(wchar_t* driverPath, DWORD maxLen)
+{
+    wchar_t exeDir[MAX_PATH];
+    GetModuleFileNameW(NULL, exeDir, MAX_PATH);
+    wchar_t* slash = wcsrchr(exeDir, L'\\');
+    if (slash) *(slash + 1) = 0;
+    swprintf_s(driverPath, maxLen, L"%skass.sys", exeDir);
+}
+
+static bool EnsureDriverService()
+{
+    SC_HANDLE scm = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS);
+    if (!scm) return false;
+
+    wchar_t driverPath[MAX_PATH];
+    GetDriverPath(driverPath, MAX_PATH);
+
+    if (GetFileAttributesW(driverPath) == INVALID_FILE_ATTRIBUTES) {
+        CloseServiceHandle(scm);
+        return false;
+    }
+
+    SC_HANDLE svc = OpenServiceW(scm, L"KassMonitor", SERVICE_ALL_ACCESS);
+
+    if (!svc) {
+        svc = CreateServiceW(scm, L"KassMonitor", L"Kass HWID Monitor",
+            SERVICE_ALL_ACCESS, SERVICE_KERNEL_DRIVER, SERVICE_DEMAND_START,
+            SERVICE_ERROR_NORMAL, driverPath, NULL, NULL, NULL, NULL, NULL);
+        if (!svc) { CloseServiceHandle(scm); return false; }
+        AddLog(L"Driver service installed: %s", driverPath);
+    } else {
+        /* Update path in case it moved */
+        ChangeServiceConfigW(svc, SERVICE_NO_CHANGE, SERVICE_NO_CHANGE,
+            SERVICE_NO_CHANGE, driverPath, NULL, NULL, NULL, NULL, NULL, NULL);
+    }
+
+    SERVICE_STATUS ss;
+    QueryServiceStatus(svc, &ss);
+    if (ss.dwCurrentState != SERVICE_RUNNING) {
+        if (StartServiceW(svc, 0, NULL)) {
+            AddLog(L"Driver service started.");
+        } else {
+            DWORD err = GetLastError();
+            if (err == ERROR_SERVICE_ALREADY_RUNNING)
+                AddLog(L"Driver service already running.");
+            else
+                AddLog(L"Driver service start failed (error %u).", err);
+        }
+    } else {
+        AddLog(L"Driver service already running.");
+    }
+
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    return true;
+}
+
+/* ================================================================== */
 /*  WinMain                                                            */
 /* ================================================================== */
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int nShow)
 {
+    if (!ElevateIfNeeded(hInst)) {
+        MessageBoxW(NULL, L"Kass Spoofer requires administrator privileges.",
+                    L"Kass Spoofer", MB_ICONERROR);
+        return 1;
+    }
+
     InitCommonControls();
 
     g_hFont      = CreateFontW(-14, 0, 0, 0, FW_NORMAL, 0, 0, 0,
