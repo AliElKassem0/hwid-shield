@@ -6,6 +6,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_executable(kass-gui WIN32
     src/main.cpp
+    src/cleaner.cpp
     src/kass-gui.manifest
 )
 
@@ -20,6 +21,7 @@ target_link_libraries(kass-gui PRIVATE
     user32
     gdi32
     kernel32
+    ole32
 )
 
 if(MSVC)
