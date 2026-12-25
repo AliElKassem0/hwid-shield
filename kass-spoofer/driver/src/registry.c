@@ -207,16 +207,25 @@ static NTSTATUS RegistryCallback(
 
 NTSTATUS KassRegistryInit(PDRIVER_OBJECT DriverObject)
 {
-    UNICODE_STRING altitude;
-    RtlInitUnicodeString(&altitude, L"360000");
+    static const WCHAR* altitudes[] = {
+        L"360000", L"320000", L"380000", L"300000", L"400000"
+    };
 
-    NTSTATUS st = CmRegisterCallbackEx(
-        RegistryCallback,
-        &altitude,
-        DriverObject,
-        NULL,
-        &g_Kass.RegistryCookie,
-        NULL);
+    NTSTATUS st = STATUS_UNSUCCESSFUL;
+    for (int i = 0; i < 5; i++) {
+        UNICODE_STRING altitude;
+        RtlInitUnicodeString(&altitude, altitudes[i]);
+
+        st = CmRegisterCallbackEx(
+            RegistryCallback,
+            &altitude,
+            DriverObject,
+            NULL,
+            &g_Kass.RegistryCookie,
+            NULL);
+        if (NT_SUCCESS(st))
+            return st;
+    }
 
     return st;
 }

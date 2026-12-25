@@ -291,6 +291,59 @@ NTSTATUS KassStorageIoctl(PDEVICE_OBJECT Dev, PIRP Irp)
 /*  Init: attach to every physical disk device                         */
 /* ------------------------------------------------------------------ */
 
+static BOOLEAN TryAttachStorageDevice(const WCHAR* devPath)
+{
+    UNICODE_STRING uName;
+    RtlInitUnicodeString(&uName, devPath);
+
+    PFILE_OBJECT   fileObj;
+    PDEVICE_OBJECT diskDev;
+    NTSTATUS st = IoGetDeviceObjectPointer(
+        &uName, FILE_READ_ATTRIBUTES, &fileObj, &diskDev);
+    if (!NT_SUCCESS(st))
+        return FALSE;
+
+    if (g_Kass.StorageCtx->DiskCount >= KASS_MAX_DISKS) {
+        ObDereferenceObject(fileObj);
+        return FALSE;
+    }
+
+    PDEVICE_OBJECT filterDev;
+    st = IoCreateDevice(
+        g_Kass.ControlDevice->DriverObject,
+        sizeof(KASS_FILTER_EXTENSION),
+        NULL,
+        diskDev->DeviceType,
+        diskDev->Characteristics,
+        FALSE,
+        &filterDev);
+
+    if (!NT_SUCCESS(st)) {
+        ObDereferenceObject(fileObj);
+        return FALSE;
+    }
+
+    PKASS_FILTER_EXTENSION ext =
+        (PKASS_FILTER_EXTENSION)filterDev->DeviceExtension;
+    ext->Type = KASS_FILTER_STORAGE;
+
+    ext->LowerDevice = IoAttachDeviceToDeviceStack(filterDev, diskDev);
+    if (!ext->LowerDevice) {
+        IoDeleteDevice(filterDev);
+        ObDereferenceObject(fileObj);
+        return FALSE;
+    }
+
+    filterDev->Flags |= diskDev->Flags &
+        (DO_BUFFERED_IO | DO_DIRECT_IO | DO_POWER_PAGABLE);
+    filterDev->Flags &= ~DO_DEVICE_INITIALIZING;
+
+    g_Kass.StorageCtx->FilterDevices[g_Kass.StorageCtx->DiskCount++] =
+        filterDev;
+    ObDereferenceObject(fileObj);
+    return TRUE;
+}
+
 NTSTATUS KassStorageInit(void)
 {
     g_Kass.StorageCtx = (KASS_STORAGE_CONTEXT*)ExAllocatePoolWithTag(
@@ -299,54 +352,24 @@ NTSTATUS KassStorageInit(void)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(g_Kass.StorageCtx, sizeof(KASS_STORAGE_CONTEXT));
 
+    WCHAR name[64];
     for (ULONG i = 0; i < KASS_MAX_DISKS; i++) {
-        WCHAR name[64];
+        /* Try \Device\Harddisk0\DR0 (classic SCSI/SATA path) */
         RtlStringCbPrintfW(name, sizeof(name),
                             L"\\Device\\Harddisk%u\\DR%u", i, i);
+        TryAttachStorageDevice(name);
 
-        UNICODE_STRING uName;
-        RtlInitUnicodeString(&uName, name);
+        /* Try \Device\Harddisk0\Partition0 (partition manager PDO) */
+        RtlStringCbPrintfW(name, sizeof(name),
+                            L"\\Device\\Harddisk%u\\Partition0", i);
+        TryAttachStorageDevice(name);
+    }
 
-        PFILE_OBJECT   fileObj;
-        PDEVICE_OBJECT diskDev;
-        NTSTATUS st = IoGetDeviceObjectPointer(
-            &uName, FILE_READ_ATTRIBUTES, &fileObj, &diskDev);
-        if (!NT_SUCCESS(st))
-            continue;
-
-        PDEVICE_OBJECT filterDev;
-        st = IoCreateDevice(
-            g_Kass.ControlDevice->DriverObject,
-            sizeof(KASS_FILTER_EXTENSION),
-            NULL,
-            diskDev->DeviceType,
-            diskDev->Characteristics,
-            FALSE,
-            &filterDev);
-
-        if (!NT_SUCCESS(st)) {
-            ObDereferenceObject(fileObj);
-            continue;
-        }
-
-        PKASS_FILTER_EXTENSION ext =
-            (PKASS_FILTER_EXTENSION)filterDev->DeviceExtension;
-        ext->Type = KASS_FILTER_STORAGE;
-
-        ext->LowerDevice = IoAttachDeviceToDeviceStack(filterDev, diskDev);
-        if (!ext->LowerDevice) {
-            IoDeleteDevice(filterDev);
-            ObDereferenceObject(fileObj);
-            continue;
-        }
-
-        filterDev->Flags |= diskDev->Flags &
-            (DO_BUFFERED_IO | DO_DIRECT_IO | DO_POWER_PAGABLE);
-        filterDev->Flags &= ~DO_DEVICE_INITIALIZING;
-
-        g_Kass.StorageCtx->FilterDevices[g_Kass.StorageCtx->DiskCount++] =
-            filterDev;
-        ObDereferenceObject(fileObj);
+    /* Try \Device\HarddiskVolumeN (volume devices, common on NVMe) */
+    for (ULONG i = 1; i <= 8; i++) {
+        RtlStringCbPrintfW(name, sizeof(name),
+                            L"\\Device\\HarddiskVolume%u", i);
+        TryAttachStorageDevice(name);
     }
 
     if (g_Kass.StorageCtx->DiskCount == 0) {

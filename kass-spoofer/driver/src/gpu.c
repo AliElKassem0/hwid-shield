@@ -98,6 +98,57 @@ NTSTATUS KassGpuQueryId(PDEVICE_OBJECT Dev, PIRP Irp)
 /*  Init: find and attach to GPU device objects                        */
 /* ------------------------------------------------------------------ */
 
+static BOOLEAN TryAttachGpuDevice(const WCHAR* devPath)
+{
+    UNICODE_STRING uDevName;
+    RtlInitUnicodeString(&uDevName, devPath);
+
+    PFILE_OBJECT   fileObj;
+    PDEVICE_OBJECT devObj;
+    NTSTATUS st = IoGetDeviceObjectPointer(
+        &uDevName, FILE_READ_ATTRIBUTES, &fileObj, &devObj);
+    if (!NT_SUCCESS(st)) return FALSE;
+
+    if (g_Kass.GpuCtx->GpuCount >= KASS_MAX_GPUS) {
+        ObDereferenceObject(fileObj);
+        return FALSE;
+    }
+
+    PDEVICE_OBJECT filterDev;
+    st = IoCreateDevice(
+        g_Kass.ControlDevice->DriverObject,
+        sizeof(KASS_FILTER_EXTENSION),
+        NULL,
+        devObj->DeviceType,
+        devObj->Characteristics & ~FILE_DEVICE_SECURE_OPEN,
+        FALSE,
+        &filterDev);
+
+    if (!NT_SUCCESS(st)) {
+        ObDereferenceObject(fileObj);
+        return FALSE;
+    }
+
+    PKASS_FILTER_EXTENSION ext =
+        (PKASS_FILTER_EXTENSION)filterDev->DeviceExtension;
+    ext->Type = KASS_FILTER_GPU;
+
+    ext->LowerDevice = IoAttachDeviceToDeviceStack(filterDev, devObj);
+    if (!ext->LowerDevice) {
+        IoDeleteDevice(filterDev);
+        ObDereferenceObject(fileObj);
+        return FALSE;
+    }
+
+    filterDev->Flags |= devObj->Flags &
+        (DO_BUFFERED_IO | DO_DIRECT_IO | DO_POWER_PAGABLE);
+    filterDev->Flags &= ~DO_DEVICE_INITIALIZING;
+
+    g_Kass.GpuCtx->FilterDevices[g_Kass.GpuCtx->GpuCount++] = filterDev;
+    ObDereferenceObject(fileObj);
+    return TRUE;
+}
+
 NTSTATUS KassGpuInit(void)
 {
     g_Kass.GpuCtx = (KASS_GPU_CONTEXT*)ExAllocatePoolWithTag(
@@ -105,57 +156,23 @@ NTSTATUS KassGpuInit(void)
     if (!g_Kass.GpuCtx) return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(g_Kass.GpuCtx, sizeof(KASS_GPU_CONTEXT));
 
-    /*
-     * Enumerate display adapters.
-     * We look for device objects whose hardware IDs contain known GPU vendor IDs.
-     * Walk \\Device\\Video0, Video1, etc. which are symbolic links to the GPU PDOs.
-     */
+    WCHAR devName[64];
+
+    /* Try \Device\Video0..N (display miniport symbolic links) */
     for (ULONG i = 0; i < KASS_MAX_GPUS; i++) {
-        WCHAR devName[64];
         RtlStringCbPrintfW(devName, sizeof(devName), L"\\Device\\Video%u", i);
+        TryAttachGpuDevice(devName);
+    }
 
-        UNICODE_STRING uDevName;
-        RtlInitUnicodeString(&uDevName, devName);
-
-        PFILE_OBJECT   fileObj;
-        PDEVICE_OBJECT devObj;
-        NTSTATUS st = IoGetDeviceObjectPointer(
-            &uDevName, FILE_READ_ATTRIBUTES, &fileObj, &devObj);
-        if (!NT_SUCCESS(st)) continue;
-
-        /* Create filter device matching the target device */
-        PDEVICE_OBJECT filterDev;
-        st = IoCreateDevice(
-            g_Kass.ControlDevice->DriverObject,
-            sizeof(KASS_FILTER_EXTENSION),
-            NULL,
-            devObj->DeviceType,
-            devObj->Characteristics & ~FILE_DEVICE_SECURE_OPEN,
-            FALSE,
-            &filterDev);
-
-        if (!NT_SUCCESS(st)) {
-            ObDereferenceObject(fileObj);
-            continue;
+    /* Fallback: try \Device\000000xx range where GPU PDOs often live */
+    if (g_Kass.GpuCtx->GpuCount == 0) {
+        for (ULONG i = 0x30; i < 0x80; i++) {
+            RtlStringCbPrintfW(devName, sizeof(devName),
+                               L"\\Device\\%08X", i);
+            /* Only try attachment — TryAttach validates the device exists */
+            TryAttachGpuDevice(devName);
+            if (g_Kass.GpuCtx->GpuCount > 0) break;
         }
-
-        PKASS_FILTER_EXTENSION ext =
-            (PKASS_FILTER_EXTENSION)filterDev->DeviceExtension;
-        ext->Type = KASS_FILTER_GPU;
-
-        ext->LowerDevice = IoAttachDeviceToDeviceStack(filterDev, devObj);
-        if (!ext->LowerDevice) {
-            IoDeleteDevice(filterDev);
-            ObDereferenceObject(fileObj);
-            continue;
-        }
-
-        filterDev->Flags |= devObj->Flags &
-            (DO_BUFFERED_IO | DO_DIRECT_IO | DO_POWER_PAGABLE);
-        filterDev->Flags &= ~DO_DEVICE_INITIALIZING;
-
-        g_Kass.GpuCtx->FilterDevices[g_Kass.GpuCtx->GpuCount++] = filterDev;
-        ObDereferenceObject(fileObj);
     }
 
     if (g_Kass.GpuCtx->GpuCount == 0) {
