@@ -117,6 +117,9 @@
     <ClCompile Include="src\registry.c" />
     <ClCompile Include="src\gpu.c" />
     <ClCompile Include="src\stealth.c" />
+    <ClCompile Include="src\firmware.c" />
+    <ClCompile Include="src\timing.c" />
+    <ClCompile Include="src\dse.c" />
   </ItemGroup>
 
   <ItemGroup>

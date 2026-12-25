@@ -17,6 +17,26 @@
 #define IOCTL_ATA_PASS_THROUGH        0x0004D02Cu
 #endif
 
+#ifndef SMART_RCV_DRIVE_DATA
+#define SMART_RCV_DRIVE_DATA          0x0007C088u
+#endif
+
+#ifndef IOCTL_SCSI_MINIPORT
+#define IOCTL_SCSI_MINIPORT           0x0004D008u
+#endif
+
+#ifndef IOCTL_SCSI_PASS_THROUGH
+#define IOCTL_SCSI_PASS_THROUGH       0x0004D004u
+#endif
+
+#ifndef IOCTL_SCSI_PASS_THROUGH_DIRECT
+#define IOCTL_SCSI_PASS_THROUGH_DIRECT 0x0004D014u
+#endif
+
+#ifndef IOCTL_DISK_GET_DRIVE_GEOMETRY_EX
+#define IOCTL_DISK_GET_DRIVE_GEOMETRY_EX 0x000700A0u
+#endif
+
 #pragma pack(push, 1)
 
 typedef struct _STORAGE_DEVICE_DESCRIPTOR_K {
@@ -101,6 +121,32 @@ static void PatchNtfsVolume(PIRP Irp)
     InterlockedIncrement(&g_Kass.InterceptCount);
 }
 
+static void PatchAtaSerial(PUCHAR identifyData)
+{
+    char padded[20];
+    RtlZeroMemory(padded, sizeof(padded));
+    for (ULONG i = 0; i < 20 && g_Kass.Spoofed.DiskSerial[i]; i++)
+        padded[i] = g_Kass.Spoofed.DiskSerial[i];
+    for (ULONG i = (ULONG)strlen(padded); i < 20; i++)
+        padded[i] = ' ';
+
+    /* Serial is at ATA words 10-19 (bytes 20-39), byte-swapped pairs */
+    for (int i = 0; i < 20; i += 2) {
+        identifyData[20 + i]     = padded[i + 1];
+        identifyData[20 + i + 1] = padded[i];
+    }
+
+    /* Also patch firmware revision (words 23-26, bytes 46-53) for consistency */
+    char fwPad[8];
+    RtlZeroMemory(fwPad, sizeof(fwPad));
+    fwPad[0] = 'K'; fwPad[1] = '1'; fwPad[2] = '.'; fwPad[3] = '0';
+    for (int i = 4; i < 8; i++) fwPad[i] = ' ';
+    for (int i = 0; i < 8; i += 2) {
+        identifyData[46 + i]     = fwPad[i + 1];
+        identifyData[46 + i + 1] = fwPad[i];
+    }
+}
+
 static void PatchAtaIdentify(PIRP Irp)
 {
     ATA_PASS_THROUGH_EX_K* ata =
@@ -111,20 +157,77 @@ static void PatchAtaIdentify(PIRP Irp)
     if (ata->CurrentTaskFile[6] != 0xEC) return;
 
     PUCHAR data = (PUCHAR)ata + ata->DataBufferOffset;
-
-    /* Serial is at ATA words 10-19 (bytes 20-39), byte-swapped pairs */
-    char padded[20];
-    RtlZeroMemory(padded, sizeof(padded));
-    for (ULONG i = 0; i < 20 && g_Kass.Spoofed.DiskSerial[i]; i++)
-        padded[i] = g_Kass.Spoofed.DiskSerial[i];
-    for (ULONG i = (ULONG)strlen(padded); i < 20; i++)
-        padded[i] = ' ';
-
-    for (int i = 0; i < 20; i += 2) {
-        data[20 + i]     = padded[i + 1];
-        data[20 + i + 1] = padded[i];
-    }
+    PatchAtaSerial(data);
     InterlockedIncrement(&g_Kass.InterceptCount);
+}
+
+/*
+ * SMART_RCV_DRIVE_DATA — used by WMI Win32_DiskDrive and direct SMART queries.
+ * The identify data buffer starts at offset 16 (SENDCMDINPARAMS header).
+ * Command ID 0xEC = IDENTIFY, 0xA1 = IDENTIFY PACKET DEVICE.
+ */
+static void PatchSmartIdentify(PIRP Irp)
+{
+    PUCHAR buf = (PUCHAR)Irp->AssociatedIrp.SystemBuffer;
+    if (!buf) return;
+
+    ULONG info = (ULONG)Irp->IoStatus.Information;
+    /* SENDCMDOUTPARAMS header is 16 bytes, then 512-byte identify data */
+    if (info < 16 + 512) return;
+
+    /* Check if this was an IDENTIFY command (byte 0 of output = status) */
+    PUCHAR identifyData = buf + 16;
+    PatchAtaSerial(identifyData);
+    InterlockedIncrement(&g_Kass.InterceptCount);
+}
+
+/*
+ * SCSI INQUIRY / VPD page 0x80 (Serial Number).
+ * Anti-cheats send SCSI passthrough to bypass storage class drivers.
+ */
+static void PatchScsiPassthrough(PIRP Irp)
+{
+    PUCHAR buf = (PUCHAR)Irp->AssociatedIrp.SystemBuffer;
+    if (!buf) return;
+
+    ULONG info = (ULONG)Irp->IoStatus.Information;
+    if (info < 44 + 4) return;
+
+    /*
+     * SCSI_PASS_THROUGH structure: Length(2) + ScsiStatus(1) + PathId(1) +
+     * TargetId(1) + Lun(1) + CdbLength(1) + SenseInfoLength(1) +
+     * DataIn(1) + pad(3) + DataTransferLength(4) + TimeOutValue(4) +
+     * DataBufferOffset(4/8) + SenseInfoOffset(4) + Cdb[16]
+     * DataBufferOffset points to response data.
+     */
+    ULONG dataOffset;
+    RtlCopyMemory(&dataOffset, buf + 18, sizeof(ULONG));
+    if (dataOffset == 0 || dataOffset >= info) return;
+
+    PUCHAR data = buf + dataOffset;
+    ULONG dataLen = info - dataOffset;
+
+    /* Check for VPD page 0x80 (Unit Serial Number) */
+    if (dataLen >= 4 && (data[1] & 0x7F) == 0x80) {
+        ULONG pageLen = data[3];
+        if (pageLen > 0 && 4 + pageLen <= dataLen) {
+            ULONG copyLen = pageLen;
+            ULONG serialLen = (ULONG)strlen(g_Kass.Spoofed.DiskSerial);
+            if (serialLen < copyLen) {
+                RtlCopyMemory(data + 4, g_Kass.Spoofed.DiskSerial, serialLen);
+                for (ULONG i = serialLen; i < copyLen; i++)
+                    data[4 + i] = ' ';
+            } else {
+                RtlCopyMemory(data + 4, g_Kass.Spoofed.DiskSerial, copyLen);
+            }
+            InterlockedIncrement(&g_Kass.InterceptCount);
+        }
+    }
+
+    /* Standard INQUIRY data: Vendor (8 bytes @ offset 8), Product (16 @ 16) */
+    if (dataLen >= 36 && data[0] == 0x00 && (data[1] & 0xE0) == 0) {
+        /* Don't patch vendor/product — just serial via VPD 0x80 */
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -145,9 +248,12 @@ static NTSTATUS StorageCompletion(
     ULONG ioctl = (ULONG)(ULONG_PTR)Context;
 
     switch (ioctl) {
-    case IOCTL_STORAGE_QUERY_PROPERTY: PatchStorageDescriptor(Irp); break;
-    case FSCTL_GET_NTFS_VOLUME_DATA:   PatchNtfsVolume(Irp);       break;
-    case IOCTL_ATA_PASS_THROUGH:       PatchAtaIdentify(Irp);      break;
+    case IOCTL_STORAGE_QUERY_PROPERTY:   PatchStorageDescriptor(Irp); break;
+    case FSCTL_GET_NTFS_VOLUME_DATA:     PatchNtfsVolume(Irp);       break;
+    case IOCTL_ATA_PASS_THROUGH:         PatchAtaIdentify(Irp);      break;
+    case SMART_RCV_DRIVE_DATA:           PatchSmartIdentify(Irp);    break;
+    case IOCTL_SCSI_PASS_THROUGH:
+    case IOCTL_SCSI_PASS_THROUGH_DIRECT: PatchScsiPassthrough(Irp);  break;
     }
 
     return STATUS_SUCCESS;
@@ -163,9 +269,12 @@ NTSTATUS KassStorageIoctl(PDEVICE_OBJECT Dev, PIRP Irp)
     ULONG              ioctl = stk->Parameters.DeviceIoControl.IoControlCode;
     PKASS_FILTER_EXTENSION ext = (PKASS_FILTER_EXTENSION)Dev->DeviceExtension;
 
-    if (ioctl == IOCTL_STORAGE_QUERY_PROPERTY ||
-        ioctl == FSCTL_GET_NTFS_VOLUME_DATA   ||
-        ioctl == IOCTL_ATA_PASS_THROUGH) {
+    if (ioctl == IOCTL_STORAGE_QUERY_PROPERTY   ||
+        ioctl == FSCTL_GET_NTFS_VOLUME_DATA     ||
+        ioctl == IOCTL_ATA_PASS_THROUGH         ||
+        ioctl == SMART_RCV_DRIVE_DATA           ||
+        ioctl == IOCTL_SCSI_PASS_THROUGH        ||
+        ioctl == IOCTL_SCSI_PASS_THROUGH_DIRECT) {
 
         IoCopyCurrentIrpStackLocationToNext(Irp);
         IoSetCompletionRoutine(Irp, StorageCompletion,

@@ -154,6 +154,33 @@ NTSTATUS KassGpuQueryId(PDEVICE_OBJECT Dev, PIRP Irp);
 NTSTATUS KassStealthInit(PDRIVER_OBJECT DriverObject);
 void     KassStealthShutdown(void);
 
+/* firmware.c */
+NTSTATUS KassFirmwareInit(void);
+void     KassFirmwareShutdown(void);
+
+/* timing.c */
+NTSTATUS KassTimingInit(void);
+void     KassTimingShutdown(void);
+void     KassTimingJitter(ULONG Subsystem);
+
+/* dse.c */
+BOOLEAN  KassDseIsDisabled(void);
+BOOLEAN  KassDseCheckIntegrity(PDRIVER_OBJECT DriverObject);
+
+/* System information class for DSE check */
+#ifndef SYSTEM_CODEINTEGRITY_INFORMATION
+typedef struct _SYSTEM_CODEINTEGRITY_INFORMATION {
+    ULONG Length;
+    ULONG CodeIntegrityOptions;
+} SYSTEM_CODEINTEGRITY_INFORMATION;
+#endif
+
+NTSYSAPI NTSTATUS NTAPI ZwQuerySystemInformation(
+    ULONG SystemInformationClass,
+    PVOID SystemInformation,
+    ULONG SystemInformationLength,
+    PULONG ReturnLength);
+
 #ifdef __cplusplus
 }
 #endif

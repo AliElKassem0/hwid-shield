@@ -9,9 +9,14 @@
  */
 
 /* Target value names we intercept */
-static const WCHAR* TARGET_EDID       = L"EDID";
-static const WCHAR* TARGET_INSTALLDATE= L"InstallDate";
-static const WCHAR* TARGET_MACHINEGUID= L"MachineGuid";
+static const WCHAR* TARGET_EDID          = L"EDID";
+static const WCHAR* TARGET_INSTALLDATE   = L"InstallDate";
+static const WCHAR* TARGET_MACHINEGUID   = L"MachineGuid";
+static const WCHAR* TARGET_PRODUCTID     = L"ProductId";
+static const WCHAR* TARGET_HWPROFILEID   = L"HwProfileGuid";
+static const WCHAR* TARGET_BIOSSERIAL    = L"SystemBiosVersion";
+static const WCHAR* TARGET_BIOSDATE      = L"SystemBiosDate";
+static const WCHAR* TARGET_SMBIOSUUID    = L"ComputerHardwareId";
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                            */
@@ -128,12 +133,12 @@ static NTSTATUS RegistryCallback(
     }
 
     /* ---- MachineGuid ---- */
-    if (MatchValueName(preInfo->ValueName, TARGET_MACHINEGUID)) {
+    if (MatchValueName(preInfo->ValueName, TARGET_MACHINEGUID) ||
+        MatchValueName(preInfo->ValueName, TARGET_HWPROFILEID)) {
         if (preInfo->KeyValueInformationClass == KeyValuePartialInformation) {
             PKEY_VALUE_PARTIAL_INFORMATION pvi =
                 (PKEY_VALUE_PARTIAL_INFORMATION)preInfo->KeyValueInformation;
             if (pvi && pvi->Type == REG_SZ) {
-                /* Write spoofed GUID as wide string */
                 WCHAR wGuid[40];
                 ULONG i;
                 for (i = 0; i < 39 && g_Kass.Spoofed.MachineGuid[i]; i++)
@@ -143,6 +148,50 @@ static NTSTATUS RegistryCallback(
                 ULONG copyBytes = (i + 1) * sizeof(WCHAR);
                 if (copyBytes <= pvi->DataLength)
                     RtlCopyMemory(pvi->Data, wGuid, copyBytes);
+                InterlockedIncrement(&g_Kass.InterceptCount);
+            }
+        }
+        return STATUS_SUCCESS;
+    }
+
+    /* ---- ProductId (Windows product ID, used as fingerprint) ---- */
+    if (MatchValueName(preInfo->ValueName, TARGET_PRODUCTID)) {
+        if (preInfo->KeyValueInformationClass == KeyValuePartialInformation) {
+            PKEY_VALUE_PARTIAL_INFORMATION pvi =
+                (PKEY_VALUE_PARTIAL_INFORMATION)preInfo->KeyValueInformation;
+            if (pvi && pvi->Type == REG_SZ && pvi->DataLength >= 20 * sizeof(WCHAR)) {
+                WCHAR fakeId[24];
+                UCHAR r[12];
+                KassRandomBytes(r, sizeof(r));
+                RtlStringCbPrintfW(fakeId, sizeof(fakeId),
+                    L"%05u-OEM-%07u-%05u",
+                    (ULONG)(r[0] | (r[1] << 8)) % 100000,
+                    (ULONG)(r[2] | (r[3] << 8) | (r[4] << 16)) % 10000000,
+                    (ULONG)(r[5] | (r[6] << 8)) % 100000);
+                ULONG copyBytes = 23 * sizeof(WCHAR);
+                if (copyBytes <= pvi->DataLength)
+                    RtlCopyMemory(pvi->Data, fakeId, copyBytes);
+                InterlockedIncrement(&g_Kass.InterceptCount);
+            }
+        }
+        return STATUS_SUCCESS;
+    }
+
+    /* ---- ComputerHardwareId (SMBIOS UUID as string, queried by some ACs) ---- */
+    if (MatchValueName(preInfo->ValueName, TARGET_SMBIOSUUID)) {
+        if (preInfo->KeyValueInformationClass == KeyValuePartialInformation) {
+            PKEY_VALUE_PARTIAL_INFORMATION pvi =
+                (PKEY_VALUE_PARTIAL_INFORMATION)preInfo->KeyValueInformation;
+            if (pvi && pvi->Type == REG_SZ) {
+                WCHAR wUuid[40];
+                PUCHAR u = g_Kass.Spoofed.BiosUuid;
+                RtlStringCbPrintfW(wUuid, sizeof(wUuid),
+                    L"{%02X%02X%02X%02X-%02X%02X-%02X%02X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
+                    u[0],u[1],u[2],u[3], u[4],u[5], u[6],u[7],
+                    u[8],u[9], u[10],u[11],u[12],u[13],u[14],u[15]);
+                ULONG copyBytes = 39 * sizeof(WCHAR);
+                if (copyBytes <= pvi->DataLength)
+                    RtlCopyMemory(pvi->Data, wUuid, copyBytes);
                 InterlockedIncrement(&g_Kass.InterceptCount);
             }
         }
