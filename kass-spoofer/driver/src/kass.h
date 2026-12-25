@@ -176,6 +176,7 @@ NTSTATUS KassWmiDispatch(PDEVICE_OBJECT Dev, PIRP Irp);
 NTSTATUS KassAntiDetectInit(PDRIVER_OBJECT DriverObject);
 void     KassAntiDetectShutdown(PDRIVER_OBJECT DriverObject);
 ULONG    KassGetObfuscatedTag(void);
+void     KassCleanVulnDriverTraces(void);
 
 /* efi_spoof.c */
 NTSTATUS KassEfiInit(void);

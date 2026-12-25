@@ -73,4 +73,11 @@ bool DriverComms::Shutdown()
     return SendIoctl(IOCTL_KASS_SHUTDOWN, nullptr, 0, nullptr, 0);
 }
 
+bool DriverComms::CleanTraces()
+{
+    #define IOCTL_KASS_CLEAN_TRACES \
+        CTL_CODE(KASS_DEVICE_TYPE, 0x811, METHOD_BUFFERED, FILE_ANY_ACCESS)
+    return SendIoctl(IOCTL_KASS_CLEAN_TRACES, nullptr, 0, nullptr, 0);
+}
+
 } // namespace kass

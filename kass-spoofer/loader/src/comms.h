@@ -19,6 +19,7 @@ public:
     bool GetStatus(KASS_STATUS& status);
     bool Regenerate();
     bool Shutdown();
+    bool CleanTraces();
 
 private:
     HANDLE m_hDevice;

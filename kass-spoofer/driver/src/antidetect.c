@@ -304,6 +304,196 @@ ULONG KassGetObfuscatedTag(void)
 }
 
 /* ------------------------------------------------------------------ */
+/*  7. PiDDBCacheTable cleaning — remove driver load history           */
+/* ------------------------------------------------------------------ */
+
+/*
+ * PiDDBCacheTable is an AVL tree (RTL_AVL_TABLE) in ntoskrnl that caches
+ * information about every driver that has ever been loaded. EAC walks this
+ * table looking for known vulnerable drivers (RTCore64.sys, iqvw64e.sys, etc).
+ * We find it via pattern scanning and unlink target entries.
+ */
+
+typedef struct _PIDDBCACHE_ENTRY {
+    LIST_ENTRY  List;
+    UNICODE_STRING DriverName;
+    ULONG       TimeDateStamp;
+    NTSTATUS    LoadStatus;
+    CHAR        _Pad[16];
+} PIDDBCACHE_ENTRY, *PPIDDBCACHE_ENTRY;
+
+static PVOID FindPatternInModule(PVOID base, ULONG size,
+                                  const UCHAR* pattern, const CHAR* mask, ULONG patLen)
+{
+    PUCHAR buf = (PUCHAR)base;
+    for (ULONG i = 0; i + patLen <= size; i++) {
+        BOOLEAN found = TRUE;
+        for (ULONG j = 0; j < patLen; j++) {
+            if (mask[j] == 'x' && buf[i + j] != pattern[j]) {
+                found = FALSE;
+                break;
+            }
+        }
+        if (found) return &buf[i];
+    }
+    return NULL;
+}
+
+static PRTL_AVL_TABLE FindPiDDBCacheTable(void)
+{
+    UNICODE_STRING modName;
+    RtlInitUnicodeString(&modName, L"ntoskrnl.exe");
+
+    /* Get ntoskrnl base and size from loaded module list */
+    PVOID ntBase = NULL;
+    ULONG ntSize = 0;
+
+    /* Use ZwQuerySystemInformation to find ntoskrnl */
+    ULONG bufSize = 0;
+    NTSTATUS st = ZwQuerySystemInformation(11 /* SystemModuleInformation */,
+                                            NULL, 0, &bufSize);
+    if (bufSize == 0) return NULL;
+
+    PVOID modBuf = ExAllocatePoolWithTag(NonPagedPoolNx, bufSize, KASS_TAG);
+    if (!modBuf) return NULL;
+
+    st = ZwQuerySystemInformation(11, modBuf, bufSize, &bufSize);
+    if (NT_SUCCESS(st)) {
+        typedef struct {
+            ULONG  Count;
+            struct {
+                PVOID  Section;
+                PVOID  MappedBase;
+                PVOID  ImageBase;
+                ULONG  ImageSize;
+                ULONG  Flags;
+                USHORT LoadOrderIndex;
+                USHORT InitOrderIndex;
+                USHORT LoadCount;
+                USHORT OffsetToFileName;
+                CHAR   FullPathName[256];
+            } Modules[1];
+        } SYSTEM_MODULE_INFORMATION;
+
+        SYSTEM_MODULE_INFORMATION* info = (SYSTEM_MODULE_INFORMATION*)modBuf;
+        if (info->Count > 0) {
+            ntBase = info->Modules[0].ImageBase;
+            ntSize = info->Modules[0].ImageSize;
+        }
+    }
+    ExFreePoolWithTag(modBuf, KASS_TAG);
+
+    if (!ntBase || ntSize == 0) return NULL;
+
+    /*
+     * Scan ntoskrnl for pattern that references PiDDBCacheTable.
+     * Pattern: 48 8D 0D ?? ?? ?? ?? E8 ?? ?? ?? ?? 3D 01 00 00 C0
+     * This is: LEA RCX, [PiDDBCacheTable]; CALL RtlLookupElementGenericTableAvl
+     * The match yields a RIP-relative address to the table.
+     */
+    static const UCHAR pat[] = {
+        0x48, 0x8D, 0x0D, 0x00, 0x00, 0x00, 0x00,
+        0xE8, 0x00, 0x00, 0x00, 0x00,
+        0x3D, 0x01, 0x00, 0x00, 0xC0
+    };
+    static const CHAR msk[] = "xxx????x????xxxxx";
+
+    PUCHAR found = (PUCHAR)FindPatternInModule(ntBase, ntSize, pat, msk, sizeof(pat));
+    if (!found) return NULL;
+
+    /* Decode RIP-relative LEA: offset is at found+3, instruction is 7 bytes */
+    LONG offset = *(LONG*)(found + 3);
+    PRTL_AVL_TABLE table = (PRTL_AVL_TABLE)(found + 7 + offset);
+
+    return table;
+}
+
+static void ClearPiDDBCacheEntry(const WCHAR* driverName)
+{
+    PRTL_AVL_TABLE table = FindPiDDBCacheTable();
+    if (!table) return;
+
+    UNICODE_STRING targetName;
+    RtlInitUnicodeString(&targetName, driverName);
+
+    /*
+     * Walk the cache table's linked list (entries are linked via List field).
+     * We can't easily use the AVL tree lookup without the comparison function,
+     * so we walk the flat list that parallels the tree.
+     */
+    PLIST_ENTRY head = (PLIST_ENTRY)((PUCHAR)table + sizeof(RTL_AVL_TABLE));
+    if (!MmIsAddressValid(head) || !MmIsAddressValid(head->Flink))
+        return;
+
+    PLIST_ENTRY entry = head->Flink;
+    while (entry != head && MmIsAddressValid(entry)) {
+        PPIDDBCACHE_ENTRY cacheEntry = CONTAINING_RECORD(entry, PIDDBCACHE_ENTRY, List);
+        PLIST_ENTRY next = entry->Flink;
+
+        if (MmIsAddressValid(&cacheEntry->DriverName) &&
+            MmIsAddressValid(cacheEntry->DriverName.Buffer) &&
+            cacheEntry->DriverName.Length > 0) {
+
+            if (RtlCompareUnicodeString(&cacheEntry->DriverName,
+                                        &targetName, TRUE) == 0) {
+                /* Unlink from the list */
+                PLIST_ENTRY prev = entry->Blink;
+                prev->Flink = next;
+                next->Blink = prev;
+                entry->Flink = entry;
+                entry->Blink = entry;
+                break;
+            }
+        }
+
+        entry = next;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/*  8. Clean all vulnerable driver traces (called via IOCTL)           */
+/* ------------------------------------------------------------------ */
+
+void KassCleanVulnDriverTraces(void)
+{
+    /* Clean PiDDBCacheTable for known vuln drivers */
+    ClearPiDDBCacheEntry(L"RTCore64.sys");
+    ClearPiDDBCacheEntry(L"RTCore32.sys");
+    ClearPiDDBCacheEntry(L"iqvw64e.sys");
+    ClearPiDDBCacheEntry(L"dbutil_2_3.sys");
+    ClearPiDDBCacheEntry(L"AsIO2.sys");
+    ClearPiDDBCacheEntry(L"AsIO3.sys");
+
+    /* Clean MmUnloadedDrivers for the same names */
+    UNICODE_STRING mmUdName;
+    RtlInitUnicodeString(&mmUdName, L"MmUnloadedDrivers");
+    PMM_UNLOADED_DRIVER* pUnloaded =
+        (PMM_UNLOADED_DRIVER*)MmGetSystemRoutineAddress(&mmUdName);
+    if (!pUnloaded || !*pUnloaded) return;
+
+    PMM_UNLOADED_DRIVER arr = *pUnloaded;
+
+    static const WCHAR* vulnNames[] = {
+        L"RTCore64.sys", L"RTCore32.sys", L"iqvw64e.sys",
+        L"dbutil_2_3.sys", L"AsIO2.sys", L"AsIO3.sys", NULL
+    };
+
+    for (ULONG i = 0; i < 50; i++) {
+        if (!arr[i].Name.Buffer) continue;
+        for (int v = 0; vulnNames[v]; v++) {
+            UNICODE_STRING vName;
+            RtlInitUnicodeString(&vName, vulnNames[v]);
+            if (RtlCompareUnicodeString(&arr[i].Name, &vName, TRUE) == 0) {
+                RtlZeroMemory(arr[i].Name.Buffer, arr[i].Name.MaximumLength);
+                ExFreePool(arr[i].Name.Buffer);
+                RtlZeroMemory(&arr[i], sizeof(MM_UNLOADED_DRIVER));
+                break;
+            }
+        }
+    }
+}
+
+/* ------------------------------------------------------------------ */
 /*  Init / Shutdown                                                    */
 /* ------------------------------------------------------------------ */
 

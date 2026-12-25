@@ -161,8 +161,20 @@ int main(int argc, char* argv[])
         vulnPath.resize(len2 - 1);
 
         kass::dse::DseBypass dse;
-        if (dse.LoadDriverUnsigned(driverPath, L"KassMonitor", vulnPath))
+        if (dse.LoadDriverUnsigned(driverPath, L"KassMonitor", vulnPath)) {
+            /* Clean traces of the vulnerable driver from kernel */
+            std::printf("[*] Cleaning vulnerable driver traces...\n");
+            Sleep(1000);
+            kass::DriverComms drv2;
+            if (drv2.Open()) {
+                if (drv2.CleanTraces())
+                    std::printf("[+] PiDDBCacheTable + MmUnloadedDrivers cleaned.\n");
+                else
+                    std::printf("[!] Trace cleaning failed (driver may not support it).\n");
+                drv2.Close();
+            }
             return 0;
+        }
         return 1;
     }
 

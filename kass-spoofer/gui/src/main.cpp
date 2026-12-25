@@ -132,6 +132,15 @@ static bool SendIoctl(ULONG code, void* in, ULONG inSz,
     return ok != FALSE;
 }
 
+#define IOCTL_KASS_CLEAN_TRACES \
+    CTL_CODE(KASS_DEVICE_TYPE, 0x811, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
+static bool DoCleanTraces()
+{
+    if (g_hDevice == INVALID_HANDLE_VALUE) return false;
+    return SendIoctl(IOCTL_KASS_CLEAN_TRACES, NULL, 0, NULL, 0);
+}
+
 static bool DoSpoof()
 {
     if (!OpenDriver()) return false;
@@ -617,6 +626,8 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lPara
 
         if (OpenDriver()) {
             AddLog(L"Driver connection established.");
+            if (DoCleanTraces())
+                AddLog(L"Vuln driver traces cleaned (PiDDB + MmUnloaded).");
             DoGetStatus();
             if (g_Status.Active) {
                 g_Active = TRUE;
