@@ -99,16 +99,24 @@ public:
     static bool IsDseEnabled();
     static bool IsTestSigningOn();
 
+    /* Translated memory access (uses VA->PA when needed) */
+    bool TranslatedRead(ULONG64 va, void* buffer, ULONG size);
+    bool TranslatedWrite(ULONG64 va, const void* buffer, ULONG size);
+
 private:
     bool FindCiOptions();
     bool LoadVulnDriver(const std::wstring& path);
     bool UnloadVulnDriver();
+    bool InitPageTableWalk();
+    ULONG64 VirtToPhys(ULONG64 va);
 
     IPhysMemProvider* m_provider = nullptr;
     std::wstring      m_vulnServiceName;
     ULONG64           m_ciOptionsAddr = 0;
     ULONG             m_ciOptionsOriginal = 0;
+    ULONG64           m_cr3 = 0;
     bool              m_patched = false;
+    bool              m_usePhysicalTranslation = false;
 };
 
 } // namespace dse
